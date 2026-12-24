@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#123f7c">
+  <title>Sneak</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="home">
+  <main>
+    <div id="plan"></div>
+    <div class="panel">
+      <h1>Sneak</h1>
+      <p>One of you is locked in this building, in the headset. The rest of you have the blueprints. Talk them out, past the guards.</p>
+      <form id="create">
+        <div>
+          <label for="name">Your name</label>
+          <input id="name" maxlength="20" autocomplete="nickname" required>
+        </div>
+        <button class="primary">Create a game</button>
+      </form>
+      <p id="error" role="alert" hidden></p>
+      <p id="back" hidden><a href="/">Go back to your game</a></p>
+      <p class="soft">Joining someone? Scan the QR code on their screen.</p>
+    </div>
+  </main>
+  <script type="module" src="/static/home.js"></script>
+</body>
+</html>

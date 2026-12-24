@@ -1,0 +1,41 @@
+; Engine configuration file.
+; Godot 4.3, Meta Quest via OpenXR.
+
+config_version=5
+
+[application]
+
+config/name="Sneak"
+config/description="Sneak out of an office full of armed guards, while friends guide you from their phones."
+config/icon="res://icon/icon.png"
+boot_splash/bg_color=Color(1, 1, 1, 1)
+boot_splash/image="res://icon/splash.png"
+boot_splash/fullsize=false
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+
+[display]
+
+window/vsync/vsync_mode=0
+
+[gui]
+
+theme/custom_font="res://fonts/barlow.woff2"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
+anti_aliasing/quality/msaa_3d=2
+
+[xr]
+
+openxr/enabled=true
+openxr/form_factor=0
+openxr/view_configuration=1
+openxr/reference_space=1
+openxr/foveation_level=2
+openxr/foveation_dynamic=true
+openxr/extensions/hand_tracking=false
+shaders/enabled=true

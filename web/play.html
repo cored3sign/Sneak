@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0a2a57">
+  <title>Sneak</title>
+  <link rel="icon" href="/static/icon.svg">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="play">
+  <form id="name-form" class="card" hidden>
+    <h1>Help them get out</h1>
+    <p>Someone in this room is locked in an office full of guards, in VR. You have the blueprints.</p>
+    <div>
+      <label for="name">Your name</label>
+      <input id="name" maxlength="20" autocomplete="nickname" required>
+    </div>
+    <button class="primary">Join the game</button>
+  </form>
+
+  <section id="lobby" class="card" hidden>
+    <h1 id="lobby-title">Waiting for the headset</h1>
+    <div id="host-keys" class="keys" hidden>
+      <div id="qr" role="img" aria-label="QR code to join this game"></div>
+      <p>Friends scan this with their phone to help.</p>
+    </div>
+    <p id="lobby-text"></p>
+    <p id="code-line" hidden>If the headset can’t find it, type this code there:<br><b id="code" class="big"></b></p>
+    <button id="start" class="primary" hidden disabled>Start the game</button>
+    <p id="people" class="soft"></p>
+  </section>
+
+  <div id="game" hidden>
+    <header class="top">
+      <p id="goal"></p>
+      <span id="clock" role="timer"></span>
+      <div id="chances" role="img"></div>
+    </header>
+    <ol id="steps" class="steps"></ol>
+    <div class="sheets">
+      <p id="news" role="status" hidden></p>
+      <section id="building" class="sheet" role="tabpanel" aria-label="Building">
+        <div id="plan" style="height:100%"></div>
+        <button id="whole" type="button" hidden>Whole floor</button>
+        <p class="key">Red dashes are the guards’ rounds. The plan can’t show where they are now, so ask. Room numbers hang over the doors. Pinch to zoom.</p>
+      </section>
+      <section id="fuses" class="sheet" role="tabpanel" aria-label="Fuses" hidden>
+        <h2>Which breakers feed the keypad?</h2>
+        <p>Ask for the tag on the fuse panel, and follow the wires on that diagram. Breakers that feed the keypad go up, all others down. Then the main switch.</p>
+        <div id="panels" class="panels"></div>
+      </section>
+      <section id="symbols" class="sheet" role="tabpanel" aria-label="Symbols" hidden>
+        <h2>The door code</h2>
+        <p>There are four signs on the walls, numbered 1 to 4. Each symbol stands for a digit.</p>
+        <div id="chart"></div>
+      </section>
+      <section id="alarm" class="sheet" role="tabpanel" aria-label="Alarm" hidden>
+        <h2>Turning off the exit alarm</h2>
+        <p>The alarm is in room 109. Ask for the model, then have them cut three wires in this order. A wrong cut calls the guards.</p>
+        <div id="manual"></div>
+      </section>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Papers">
+      <button role="tab" data-sheet="building" aria-selected="true">Building</button>
+      <button role="tab" data-sheet="fuses" aria-selected="false">Fuses</button>
+      <button role="tab" data-sheet="symbols" aria-selected="false">Symbols</button>
+      <button role="tab" data-sheet="alarm" aria-selected="false">Alarm</button>
+    </nav>
+  </div>
+
+  <div id="end" class="over" role="alertdialog" aria-labelledby="end-title" hidden>
+    <div class="card">
+      <h1 id="end-title"></h1>
+      <p id="end-text"></p>
+      <button id="again" class="primary" hidden>Start a new game</button>
+      <p id="end-wait" class="soft">The host can start a new game.</p>
+    </div>
+  </div>
+
+  <div id="knock" class="over" role="alertdialog" aria-labelledby="knock-title" hidden>
+    <div class="card">
+      <h1 id="knock-title">A headset wants to join</h1>
+      <p>Let it in if it shows this number.</p>
+      <p id="knock-number" class="big"></p>
+      <div class="row"><button id="refuse">No</button><button id="admit" class="primary">Let them in</button></div>
+    </div>
+  </div>
+
+  <div id="ended" class="over" role="alert" hidden>
+    <div class="card"><h1 id="ended-text"></h1><p><a href="/">Create a new game</a></p></div>
+  </div>
+  <noscript>Sneak needs JavaScript.</noscript>
+  <script type="module" src="/static/play.js"></script>
+</body>
+</html>

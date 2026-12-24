@@ -1,0 +1,11 @@
+node_modules/
+build/
+.env*
+.DS_Store
+quest/.godot/
+quest/android/
+quest/addons/godotopenxrvendors/
+*.import
+*.keystore
+*.jks
+export_credentials.cfg

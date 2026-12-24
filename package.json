@@ -1,0 +1,24 @@
+{
+  "name": "sneak",
+  "version": "0.1.1",
+  "private": true,
+  "description": "Co-op escape game: one player sneaks out in VR while the others guide them from blueprints on their phones.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "start": "node server/server.js",
+    "dev": "node --watch server/server.js",
+    "level": "node tools/make-level.mjs",
+    "test": "node --test \"{server,web}/**/*.test.js\""
+  },
+  "dependencies": {
+    "@fontsource/barlow-semi-condensed": "5.3.1",
+    "qrcode": "1.5.4",
+    "ws": "8.23.4"
+  },
+  "devDependencies": {
+    "jsdom": "31.3.0"
+  }
+}
