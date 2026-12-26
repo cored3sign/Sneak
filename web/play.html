@@ -27,42 +27,50 @@
     </div>
     <p id="lobby-text"></p>
     <p id="code-line" hidden>If the headset can’t find it, type this code there:<br><b id="code" class="big"></b></p>
+    <details id="options" class="options" hidden></details>
     <button id="start" class="primary" hidden disabled>Start the game</button>
     <p id="people" class="soft"></p>
   </section>
 
   <div id="game" hidden>
     <header class="top">
+      <b id="floor"></b>
       <p id="goal"></p>
       <span id="clock" role="timer"></span>
       <div id="chances" role="img"></div>
     </header>
-    <ol id="steps" class="steps"></ol>
+    <ol id="steps" class="steps" role="img"></ol>
     <div class="sheets">
       <p id="news" role="status" hidden></p>
       <section id="building" class="sheet" role="tabpanel" aria-label="Building">
         <div id="plan" style="height:100%"></div>
         <button id="whole" type="button" hidden>Whole floor</button>
-        <p class="key">Red dashes are the guards’ rounds. The plan can’t show where they are now, so ask. Room numbers hang over the doors. Pinch to zoom.</p>
+        <p class="key"><span id="rounds"></span> Bars across doors are locks. Red crosses are stairs nobody can use. Numbered squares are signs, a bolt is a fuse panel, a bell is the exit alarm. Pinch to zoom.</p>
+      </section>
+      <section id="locks" class="sheet" role="tabpanel" aria-label="Locks" hidden>
+        <h2>What opens what</h2>
+        <p>Every floor has its own locks and papers. Some keys are behind other locks, so the order matters. Work it out from the plan, and find a way round the guards.</p>
+        <div id="list"></div>
       </section>
       <section id="fuses" class="sheet" role="tabpanel" aria-label="Fuses" hidden>
-        <h2>Which breakers feed the keypad?</h2>
-        <p>Ask for the tag on the fuse panel, and follow the wires on that diagram. Breakers that feed the keypad go up, all others down. Then the main switch.</p>
+        <h2>Which breakers feed the door?</h2>
+        <p>Ask for the tag on the fuse panel, and follow the wires on that diagram. Breakers that feed the door go up, all others down. Then they pull the main lever down.</p>
         <div id="panels" class="panels"></div>
       </section>
       <section id="symbols" class="sheet" role="tabpanel" aria-label="Symbols" hidden>
-        <h2>The door code</h2>
-        <p>There are four signs on the walls, numbered 1 to 4. Each symbol stands for a digit.</p>
+        <h2>Door codes</h2>
+        <p>A sign says which door it’s for and which digit of the code it is. Its symbol stands for the digit.</p>
         <div id="chart"></div>
       </section>
       <section id="alarm" class="sheet" role="tabpanel" aria-label="Alarm" hidden>
         <h2>Turning off the exit alarm</h2>
-        <p>The alarm is in room 109. Ask for the model, then have them cut three wires in this order. A wrong cut calls the guards.</p>
+        <p>The alarm is in room <b id="alarm-room"></b>. Ask for the model, then have them pull out three wires in this order. A wrong one calls the guards.</p>
         <div id="manual"></div>
       </section>
     </div>
     <nav class="tabs" role="tablist" aria-label="Papers">
       <button role="tab" data-sheet="building" aria-selected="true">Building</button>
+      <button role="tab" data-sheet="locks" aria-selected="false">Locks</button>
       <button role="tab" data-sheet="fuses" aria-selected="false">Fuses</button>
       <button role="tab" data-sheet="symbols" aria-selected="false">Symbols</button>
       <button role="tab" data-sheet="alarm" aria-selected="false">Alarm</button>

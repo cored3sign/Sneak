@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { blueprint, fuseDiagram, alarmManual, symbolChart, WIRES } from "./drawings.js";
+import { blueprint, locks, lockList, CARDS, fuseDiagram, alarmManual, symbolChart, WIRES } from "./drawings.js";
 import { dealMission, WIRES as COLORS } from "../server/mission.js";
+import { makeFloor, makeBuilding } from "../server/building/floor.js";
 
-const level = JSON.parse(fs.readFileSync(new URL("../quest/level.json", import.meta.url)));
+const floors = [makeFloor(11), ...makeBuilding(70_000).floors];
 
 test("a wire can always be followed: none lies on top of another", () => {
   for (let i = 0; i < 300; i++) {
-    const { papers } = dealMission();
+    const { papers } = dealMission(floors[i % 4]);
     for (const p of papers.panels) {
       const wires = [...fuseDiagram(p, papers.loads).matchAll(/class="wire" d="M([\d.]+) ([\d.]+)V([\d.]+)H([\d.]+)V/g)].map((m) => m.slice(1).map(Number));
       assert.equal(wires.length, 6);
@@ -24,11 +24,36 @@ test("a wire can always be followed: none lies on top of another", () => {
 });
 
 test("every paper is drawn from the mission", () => {
-  const { papers } = dealMission();
-  const plan = blueprint(level, papers);
-  for (const r of level.rooms) assert.ok(plan.includes(`>${r.id}<`));
-  assert.ok(plan.includes("Keycard is here") && !blueprint(level).includes("Keycard"));
+  for (const floor of floors) {
+    const { papers: p } = dealMission(floor), { plan } = p, drawn = blueprint(plan), bare = blueprint(plan, false);
+    for (const r of plan.rooms) assert.ok(drawn.includes(`>${r.id}<`) && bare.includes(`>${r.id}<`));
+    const count = (text, cls) => text.split(`class="${cls}"`).length - 1;
+    assert.equal(count(drawn, "lock"), plan.doors.length - 1);
+    assert.equal(count(drawn, "note card"), plan.gadgets.filter((g) => g.type === "card").length);
+    assert.equal(count(drawn, "guard"), plan.guards.length);
+    assert.equal(count(drawn, "stairs"), plan.number === 2 ? 2 : 1);
+    assert.equal(count(bare, "guard") + count(bare, "lock"), 0);
+    assert.ok(!drawn.includes("NaN") && !drawn.includes("undefined"));
+    assert.equal(symbolChart(p.symbols, p.chart).match(/<li>/g).length, 10);
+    for (const m of p.models) assert.ok(alarmManual(p.models).includes(m.name));
+    for (const g of plan.gadgets) if (g.color) assert.ok(CARDS[g.color]);
+  }
   assert.deepEqual(Object.keys(WIRES).sort(), [...COLORS].sort());
-  assert.equal(symbolChart(level.symbols, papers.chart).match(/<li>/g).length, 10);
-  for (const m of papers.models) assert.ok(alarmManual(papers.models).includes(m.name));
+});
+
+test("the list of locks names the right rooms, and ticks off open ones", () => {
+  for (const floor of floors) {
+    const { plan } = dealMission(floor).papers, all = locks(plan);
+    assert.equal(all.length, plan.doors.length);
+    assert.deepEqual([all[0].id === "cell", all.at(-1).id], [plan.number === 3, "exit"]);
+    assert.match(all.at(-1).title, plan.number > 1 ? /stairs down/ : /exit/);
+    for (const l of all) {
+      assert.ok(plan.steps.includes(l.step));
+      for (const g of plan.gadgets) {
+        const opens = g.type === "sign" ? g.of === l.id : g.type === "panel" ? g.door === l.id : g.type === "card" && l.id !== "cell" && g.color === (l.id === "exit" ? "exit" : plan.doors.find((d) => d.id === l.id).color);
+        if (opens && l.id !== "cell") assert.ok(l.how.includes(`${g.room} (`), `${l.how} should name ${g.room}`);
+      }
+    }
+    assert.equal(lockList(plan, ["power", "door"]).split('class="done"').length, plan.number === 3 ? 2 : 1);
+  }
 });

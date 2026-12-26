@@ -13,6 +13,8 @@ var value := ""
 var note := -1  # its place in a row of choices, for its sound
 var quiet := false  # a panel's backing: it stops the ray, and does nothing
 var reach := INF  # metres
+var touch := true  # a fingertip can press it
+var key := false  # moves when pressed
 var size := Vector2(0.07, 0.055)
 
 var _material: ShaderMaterial
@@ -80,7 +82,7 @@ func text_size(font_size: int, pixel := 0.00045) -> RayButton:
 
 ## True if the pen tip has just gone through the front of this button.
 func poke(from: Vector3, to: Vector3) -> bool:
-	if quiet or not is_visible_in_tree():
+	if quiet or not touch or not is_visible_in_tree():
 		return false
 	var inv := global_transform.affine_inverse()
 	var a := inv * from
@@ -89,6 +91,31 @@ func poke(from: Vector3, to: Vector3) -> bool:
 		return false
 	var p := a.lerp(b, a.z / (a.z - b.z))
 	return absf(p.x) < size.x / 2.0 and absf(p.y) < size.y / 2.0
+
+
+## Makes it a real key, with sides, that goes in when it's pressed.
+func thick(depth: float, color: Color) -> RayButton:
+	key = true
+	Shapes.block(self, Vector3(size.x - 0.002, size.y - 0.002, depth), Shapes.paint(color, 0.1), Vector3(0, 0, -depth / 2.0 - 0.0005))
+	return self
+
+
+func sink() -> void:
+	if not key:
+		return
+	var out := position
+	if has_meta("out"):
+		out = get_meta("out")
+	set_meta("out", out)
+	var t := create_tween()
+	t.tween_property(self, "position", out - transform.basis.z.normalized() * 0.008, 0.03)
+	t.tween_property(self, "position", out, 0.12)
+
+
+## Metres from a point to its face.
+func away(from: Vector3) -> float:
+	var p := global_transform.affine_inverse() * from
+	return p.distance_to(Vector3(clampf(p.x, -size.x / 2.0, size.x / 2.0), clampf(p.y, -size.y / 2.0, size.y / 2.0), 0.0))
 
 
 func _enter_tree() -> void:

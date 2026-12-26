@@ -1,0 +1,25 @@
+{
+  // The server on the internet, for Cloudflare. It sits here, not in relay/, because it
+  // uses files from server/ and web/ too.
+  "name": "sneak",
+  "main": "relay/src/index.js",
+  "compatibility_date": "2026-02-24",
+  "build": { "command": "npm run build" },
+  "assets": {
+    "directory": "./relay/public",
+    "binding": "ASSETS",
+    // /buildings/* isn't served to anyone; the headset gets its rooms from /building/<game>.
+    "run_worker_first": ["/api/*", "/ws", "/g/*", "/building/*", "/buildings/*"]
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "GAMES", "class_name": "GameObject" },
+      { "name": "PORCHES", "class_name": "Porch" },
+      { "name": "DIRECTORY", "class_name": "Directory" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameObject", "Porch", "Directory"] }],
+  // Off, because Cloudflare's logs could include the game codes in the headset's address.
+  // To look into a problem, watch live with `npx wrangler tail`.
+  "observability": { "enabled": false }
+}

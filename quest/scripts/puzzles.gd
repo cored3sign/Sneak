@@ -1,8 +1,11 @@
 class_name Puzzles
 extends Node3D
-## Everything in the building that can be used: the fuse panel, the keypad and its signs,
-## the keycard, the exit alarm, the card reader, and the two doors. Black things are for
-## using. It says what was done with `done` and leaves the rest to main.gd.
+## Everything in the building that can be used, made from the mission's gadgets: fuse
+## panels, keypads, signs, keycards, card readers, the exit alarm, and the locked doors.
+## Fingers do the work: flip breakers and press keys with a fingertip, pinch and tear out
+## wires, take hold of the main switch, carry a keycard to its reader. Pointing from up
+## to two metres and pulling the trigger works too.
+## It says what was done with `done` and leaves the rest to main.gd.
 
 signal done(step: String)
 signal said(text: String)  # something to tell the player
@@ -10,96 +13,122 @@ signal siren(at: Vector3)  # a wrong wire
 signal sounded(which: String)
 
 const REACH := 2.0
-const BLACK := Color(0.04, 0.04, 0.04)
+const NEAR := 9.0  # metres; things further away aren't drawn
+const INK := Color(0.05, 0.05, 0.06)
+const METAL := Color(0.46, 0.49, 0.5)
+const DARK := Color(0.12, 0.13, 0.15)
+const RED := Color(0.9, 0.1, 0.05)
+const GREEN := Color(0.15, 0.85, 0.35)
 const WIRE_COLORS := {
-	"red": Color(0.85, 0.07, 0.05), "yellow": Color(0.98, 0.78, 0.05), "blue": Color(0.05, 0.25, 0.8),
-	"green": Color(0.05, 0.55, 0.2), "white": Color(1, 1, 1), "black": Color(0.03, 0.03, 0.03),
+	"red": Color(0.82, 0.09, 0.06), "yellow": Color(0.93, 0.74, 0.08), "blue": Color(0.09, 0.3, 0.8),
+	"green": Color(0.08, 0.52, 0.22), "white": Color(0.92, 0.92, 0.9), "black": Color(0.05, 0.05, 0.05),
 }
+const CARD_COLORS := {
+	"blue": Color(0.12, 0.33, 0.78), "green": Color(0.1, 0.5, 0.25), "yellow": Color(0.92, 0.72, 0.1),
+	"purple": Color(0.45, 0.2, 0.62), "exit": Color(0.78, 0.1, 0.07),
+}
+const STEEL := Color(0.29, 0.36, 0.42)
+const EXIT_STEEL := Color(0.45, 0.14, 0.11)
+const LEVER_UP := 0.75  # radians, off
+const LEVER_DOWN := 2.45  # on
 
 var level: Level
+var building: Building
+var hands: Array[Hand] = []
 var steps: Array[String] = []  # done so far
-var typed := ""
 
 var _mission := {}
-var _dealt: Node3D  # everything that belongs to this mission
-var _on: Array = []  # the breakers
-var _breakers: Array[RayButton] = []
-var _levers: Array[MeshInstance3D] = []
-var _screen: Label3D
-var _keys := {}
-var _card: RayButton
-var _wires := {}  # color -> { button, stubs }
-var _cut: Array = []
-var _lamp: StandardMaterial3D
+var _gadgets: Array[Dictionary] = []  # { type, node, and what its kind needs }
+var _doors := {}  # id -> { hinge, open: 0 to 1, way, lamps, room }
+var _cards := {}  # color -> { grip, home }
+var _opened := {}  # door id -> true
 var _buttons := {}  # by name, for tests
-var _slabs := {}  # door -> node
-var _slide := {}  # door -> 0 shut to 1 open
-
-
-func setup(from: Level) -> void:
-	level = from
-	for which: String in ["cellDoor", "exitDoor"]:
-		var spot: Dictionary = level.data.spots[which]
-		var slab := _solid(self, Vector3(spot.w, level.data.doorHeight, 0.07), Color(0.62, 0.62, 0.64))
-		for x: float in [-0.3, 0.3]:
-			var bar := _solid(slab, Vector3(spot.w - 0.2, 0.08, 0.09), BLACK)
-			bar.position.y = x * 2.2
-		_slabs[which] = slab
-		_slide[which] = 0.0
-		_place_door(which)
-		level.set_door(which, true)
+var _grips := {}
+var _look_t := 0.0
 
 
 ## Sets the building up for a mission, with some steps done already.
-func deal(mission: Dictionary, already: Array) -> void:
+func deal(mission: Dictionary, from: Level, rooms: Building, already: Array) -> void:
+	level = from
+	building = rooms
 	_mission = mission
-	steps.clear()
-	typed = ""
-	if _dealt:
-		_dealt.queue_free()
-	_dealt = Node3D.new()
-	add_child(_dealt)
-	_buttons.clear()
-	_build_panel()
-	_build_keypad()
-	_build_signs()
-	_build_card()
-	_build_alarm()
-	_build_reader()
+	clear()
+	for d: Dictionary in level.data.doors:
+		if d.has("id"):
+			_build_door(d)
+			level.set_door(d.id, true)
+	for g: Dictionary in mission.gadgets:
+		var node := Node3D.new()
+		node.position = Level.to_place(g.at)
+		node.rotation_degrees.y = g.turn
+		add_child(node)
+		var made := {"type": g.type, "node": node, "about": g}
+		_gadgets.append(made)
+		match g.type:
+			"panel": _build_panel(made)
+			"keypad": _build_keypad(made)
+			"sign": _build_sign(made)
+			"card": _build_card(made)
+			"reader": _build_reader(made)
+			"alarm": _build_alarm(made)
+			"lamp": _build_lamp(made)
+		_light(node, node.global_position + node.global_basis.z * 0.4)
 	for s: String in already:
 		steps.append(s)
-	for which: String in ["cellDoor", "exitDoor"]:
-		var open := ("door" if which == "cellDoor" else "opened") in steps
-		level.set_door(which, not open)
-		_slide[which] = 1.0 if open else 0.0
-		_place_door(which)
-	if "power" in steps:
-		_on = _mission.panel.want.duplicate()
-		_show_breakers()
-	if "card" in steps:
-		_card.visible = false
-	if "alarm" in steps:
-		for w: String in _mission.alarm.order:
-			_snip(w)
-		_lamp.albedo_color = BLACK
-	_show_keypad()
+	for g in _gadgets:
+		var step: String = g.about.get("step", "")
+		if step in steps:
+			_restore(g, step)
+	_show_all()
 
 
-func button(which: String) -> RayButton:
-	return _buttons.get(which)
+func clear() -> void:
+	steps.clear()
+	for hand in hands:
+		if hand.holding:
+			hand.holding.drop()
+	for c: Dictionary in _cards.values():
+		c.grip.queue_free()
+	for g in _gadgets:
+		g.node.queue_free()
+	for d: Dictionary in _doors.values():
+		d.hinge.queue_free()
+	_gadgets.clear()
+	_doors.clear()
+	_cards.clear()
+	_opened.clear()
+	_buttons.clear()
+	_grips.clear()
 
 
-func _process(delta: float) -> void:
-	for which: String in _slabs:
-		var open := ("door" if which == "cellDoor" else "opened") in steps
-		if open and _slide[which] < 1.0:
-			_slide[which] = minf(_slide[which] + delta * 0.9, 1.0)
-			_place_door(which)
+func _restore(g: Dictionary, step: String) -> void:
+	match g.type:
+		"panel":
+			g.on = g.about.want.duplicate()
+			g.lever.rotation.x = LEVER_DOWN
+		"alarm":
+			for w: String in g.about.order:
+				_snip(g, w)
+			g.cut = g.about.order.duplicate()
+		"card":
+			_hang(g.about.color)
+	if g.about.has("door") and g.type != "sign":
+		_open(g.about.door, true)
 
 
-func _place_door(which: String) -> void:
-	var spot: Dictionary = level.data.spots[which]
-	_slabs[which].position = Level.to_place(spot.at) + Vector3(smoothstep(0.0, 1.0, _slide[which]) * (spot.w - 0.04), level.data.doorHeight / 2.0, 0.0)
+func button(which: String) -> RayButton: return _buttons.get(which)
+func grip(which: String) -> Grip: return _grips.get(which)
+
+
+func gadget(type: String, step := "") -> Dictionary:
+	for g in _gadgets:
+		if g.type == type and (step == "" or g.about.get("step", "") == step):
+			return g
+	return {}
+
+
+func is_open(id: String) -> bool:
+	return _opened.has(id)
 
 
 func _finish(step: String) -> void:
@@ -107,39 +136,49 @@ func _finish(step: String) -> void:
 	done.emit(step)
 
 
+## Every frame while playing.
+func update(delta: float, eye: Vector3) -> void:
+	for d: Dictionary in _doors.values():
+		if d.open < 1.0 and _opened.has(d.id):
+			d.open = minf(d.open + delta * 0.8, 1.0)
+			d.hinge.rotation.y = d.way * smoothstep(0.0, 1.0, d.open)
+	_look_t -= delta
+	if _look_t <= 0.0:
+		_look_t = 0.2
+		for g in _gadgets:
+			g.node.visible = g.node.global_position.distance_to(eye) < NEAR
+		for d: Dictionary in _doors.values():
+			d.hinge.visible = d.hinge.global_position.distance_to(eye) < 20.0
+	for g in _gadgets:
+		if not g.node.visible or g.node.global_position.distance_to(eye) > 1.6:
+			continue
+		match g.type:
+			"panel": _feel_breakers(g)
+			"reader": _feel_card(g)
+
+
 # ------------------------------------------------------------------ building blocks
 
-func _spot(which: Dictionary) -> Node3D:
-	var node := Node3D.new()
-	node.position = Level.to_place(which.at)
-	node.rotation_degrees.y = which.turn
-	_dealt.add_child(node)
-	return node
+func _light(node: Node3D, from: Vector3) -> void:
+	var glow := building.light_at(from) if building else Vector3.ONE * 0.8
+	for part: MeshInstance3D in node.find_children("*", "MeshInstance3D", true, false):
+		if part.material_override is ShaderMaterial and part.material_override.shader == Shapes.FIGURE:
+			part.material_override.set_shader_parameter("glow", glow * 0.9 + Vector3.ONE * 0.1)
 
 
-static func _solid(parent: Node3D, size: Vector3, color: Color) -> MeshInstance3D:
-	var node := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = size
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = color
-	box.material = material
-	node.mesh = box
-	parent.add_child(node)
-	return node
+## A metal box on the wall, with a darker rim and screws.
+func _case(at: Node3D, size: Vector2, color := METAL) -> void:
+	Shapes.block(at, Vector3(size.x, size.y, 0.05), Shapes.paint(color, 0.12), Vector3(0, 0, 0.0), 0.012)
+	var screw := Shapes.paint(Color(0.7, 0.72, 0.72), 0.3)
+	for x in [-1, 1]:
+		for y in [-1, 1]:
+			var s := Shapes.tube(at, 0.006, 0.005, 0.004, 6, screw, Vector3(x * (size.x / 2.0 - 0.026), y * (size.y / 2.0 - 0.026), 0.027))
+			s.rotation.x = PI / 2.0
 
 
-static func _label(parent: Node3D, text: String, at: Vector3, height: float, color := BLACK) -> Label3D:
-	var label := Label3D.new()
-	label.text = text
-	label.font_size = 64
-	label.pixel_size = height / 64.0
-	label.outline_size = 0
-	label.modulate = color
-	label.position = at
-	parent.add_child(label)
-	return label
+func _plate(at: Node3D, text: String, where: Vector3, height: float, wide: float) -> Label3D:
+	Shapes.block(at, Vector3(wide, height * 1.5, 0.002), Shapes.paint(Color(0.85, 0.84, 0.78), 0.05), where - Vector3(0, 0, 0.0015))
+	return Shapes.label(at, text, where, height, INK)
 
 
 func _use(parent: Node3D, which: String, text: String, at: Vector3, size: Vector2, on_press: Callable) -> RayButton:
@@ -152,218 +191,454 @@ func _use(parent: Node3D, which: String, text: String, at: Vector3, size: Vector
 	return b
 
 
-# ------------------------------------------------------------------ the fuse panel
-
-func _build_panel() -> void:
-	var at := _spot(level.data.spots.panel)
-	_solid(at, Vector3(0.62, 0.66, 0.05), Color(0.62, 0.62, 0.64))
-	_label(at, "Fuse panel  %s" % _mission.panel.tag, Vector3(0, 0.27, 0.027), 0.055)
-	_breakers.clear()
-	_levers.clear()
-	_on = _mission.panel.start.duplicate()
-	for i in _on.size():
-		var x := (i - 2.5) * 0.095
-		_label(at, str(i + 1), Vector3(x, 0.19, 0.027), 0.045)
-		var b := _use(at, "breaker%d" % i, "", Vector3(x, 0.05, 0.03), Vector2(0.08, 0.2), _flip.bind(i))
-		_breakers.append(b)
-		_levers.append(_solid(b, Vector3(0.05, 0.055, 0.03), BLACK))
-	_use(at, "switch", "Main switch", Vector3(0, -0.2, 0.03), Vector2(0.4, 0.1), _throw).text_size(60).set_strong(true)
-	_show_breakers()
+func _hold(parent: Node3D, which: String, at: Vector3, size: Vector3) -> Grip:
+	var g := Grip.new().setup(size)
+	g.position = at
+	parent.add_child(g)
+	_grips[which] = g
+	return g
 
 
-func _flip(i: int) -> void:
-	if "power" in steps:
+func _show_all() -> void:
+	for g in _gadgets:
+		match g.type:
+			"panel": _show_breakers(g)
+			"keypad": _show_keypad(g)
+			"reader": _show_reader(g)
+	for d: Dictionary in _doors.values():
+		for lamp: ShaderMaterial in d.lamps:
+			lamp.set_shader_parameter("tint", GREEN if _opened.has(d.id) else RED)
+
+
+# ------------------------------------------------------------------ the locked doors
+
+func _build_door(d: Dictionary) -> void:
+	var w: float = d.w
+	var h: float = level.data.doorHeight
+	# It swings into its room, away from whatever opens it; the exit opens outwards.
+	var room: Dictionary = level.data.rooms.filter(func(r: Dictionary) -> bool: return r.id == d.rooms[0])[0]
+	var inwards := signf(room.r[1] + room.r[3] / 2.0 - d.z) * (-1.0 if d.id == "exit" and level.stairs_at("exit") == null else 1.0)
+	var side := -1.0 if d.x - room.r[0] < room.r[0] + room.r[2] - d.x else 1.0  # hinges by the nearer corner
+	for g: Dictionary in _mission.gadgets:
+		if g.get("door", "") == d.id and g.type in ["keypad", "reader", "lamp"]:
+			side = -signf(g.at[0] - d.x)
+	var hinge := Node3D.new()
+	hinge.position = Vector3(d.x + side * w / 2.0, 0, d.z)
+	add_child(hinge)
+	var steel := Shapes.paint(STEEL if d.id != "exit" else EXIT_STEEL, 0.1)
+	var slab := Node3D.new()
+	slab.position = Vector3(-side * w / 2.0, h / 2.0, 0)
+	hinge.add_child(slab)
+	Shapes.block(slab, Vector3(w - 0.02, h - 0.015, 0.05), steel)
+	var trim := Shapes.paint(Color(0.55, 0.57, 0.58), 0.3)
+	for z: float in [-1.0, 1.0]:
+		Shapes.block(slab, Vector3(w - 0.12, 0.22, 0.004), trim, Vector3(0, -h / 2.0 + 0.16, z * 0.027))
+		var handle := Vector3(side * (w / 2.0 - 0.1), -0.03, z * 0.05)
+		Shapes.block(slab, Vector3(0.045, 0.16, 0.008), trim, handle - Vector3(0, 0, z * 0.022))
+		Shapes.block(slab, Vector3(0.13, 0.022, 0.018), trim, handle - Vector3(side * 0.045, 0, 0))
+		if d.has("color"):
+			Shapes.block(slab, Vector3(w - 0.02, 0.09, 0.004), Shapes.paint(CARD_COLORS[d.color], 0.1, 0.25), Vector3(0, 0.42, z * 0.027))
+	var turn := 1.62 * inwards * side
+	_doors[d.id] = {"id": d.id, "hinge": hinge, "open": 0.0, "way": turn, "lamps": [], "room": d.rooms[0]}
+	_light(hinge, Vector3(d.x, 1.2, d.z - inwards * 0.6))
+	if d.id == "entry":  # from the stairs; it isn't locked
+		var from := -inwards
+		var plate := _use(slab, "entry.open", "Push", Vector3(side * (w / 2.0 - 0.2), 0.2, from * 0.031), Vector2(0.24, 0.24), _open.bind("entry"))
+		plate.rotation.y = 0.0 if from > 0.0 else PI
+		plate.text_size(110).paint(Color(0.1, 0.62, 0.32), Color.WHITE)
+
+
+func _open(id: String, at_once := false) -> void:
+	if _opened.has(id) or not _doors.has(id):
 		return
-	_on[i] = not _on[i]
+	_opened[id] = true
+	level.set_door(id, false)
+	if at_once:
+		_doors[id].open = 1.0
+		_doors[id].hinge.rotation.y = _doors[id].way
+	else:
+		sounded.emit("door")
+	_show_all()
+
+
+## Falls shut, and is locked or has to be pushed again.
+func shut(id: String) -> void:
+	if not _opened.has(id):
+		return
+	_opened.erase(id)
+	level.set_door(id, true)
+	_doors[id].open = 0.0
+	create_tween().tween_property(_doors[id].hinge, "rotation:y", 0.0, 0.3)
+	sounded.emit("door")
+	_show_all()
+
+
+func _lock_lamp(at: Node3D, where: Vector3, door: String) -> void:
+	var m := Shapes.paint(RED, 0.4, 0.9)
+	Shapes.block(at, Vector3(0.022, 0.022, 0.012), m, where, 0.004)
+	if _doors.has(door):
+		_doors[door].lamps.append(m)
+
+
+# ------------------------------------------------------------------ fuse panels
+
+func _build_panel(g: Dictionary) -> void:
+	var at: Node3D = g.node
+	var id: String = g.about.step
+	_case(at, Vector2(0.68, 0.6))
+	Shapes.block(at, Vector3(0.45, 0.32, 0.004), Shapes.paint(DARK, 0.05), Vector3(-0.08, -0.02, 0.026))
+	_plate(at, "Fuse panel  %s" % g.about.tag, Vector3(-0.08, 0.235, 0.028), 0.045, 0.4)
+	_plate(at, "For the keypad" if id == "power" else "Door %s" % g.about.label, Vector3(-0.08, -0.235, 0.028), 0.034, 0.3)
+	g.on = g.about.start.duplicate()
+	g.backs = []
+	g.toggles = []
+	for i in g.on.size():
+		var x: float = -0.08 + (i - 2.5) * 0.071
+		Shapes.label(at, str(i + 1), Vector3(x, 0.105, 0.03), 0.04, Color.WHITE)
+		var b := _use(at, "%s.breaker%d" % [id, i], "", Vector3(x, -0.03, 0.0295), Vector2(0.05, 0.17), _flip.bind(g, i))
+		b.touch = false  # a fingertip pushes the toggle itself, see _feel_breakers()
+		g.backs.append(b)
+		var pivot := Node3D.new()
+		b.add_child(pivot)
+		Shapes.block(pivot, Vector3(0.026, 0.024, 0.05), Shapes.paint(Color(0.88, 0.87, 0.82), 0.15), Vector3(0, 0, 0.022), 0.005)
+		g.toggles.append(pivot)
+	# The main switch: a lever to take hold of and pull down.
+	Shapes.block(at, Vector3(0.1, 0.36, 0.012), Shapes.paint(DARK, 0.05), Vector3(0.255, -0.02, 0.03), 0.004)
+	Shapes.label(at, "Main", Vector3(0.255, 0.235, 0.028), 0.034, INK)
+	var lever := Node3D.new()
+	lever.position = Vector3(0.255, -0.02, 0.035)
+	lever.rotation.x = LEVER_UP
+	at.add_child(lever)
+	var trim := Shapes.paint(Color(0.6, 0.62, 0.62), 0.3)
+	for x: float in [-0.03, 0.03]:
+		Shapes.block(lever, Vector3(0.012, 0.15, 0.012), trim, Vector3(x, 0.075, 0))
+	var bar := Shapes.tube(lever, 0.017, 0.017, 0.115, 8, Shapes.paint(Color(0.78, 0.1, 0.07), 0.25), Vector3(0, 0.15, 0))
+	bar.rotation.z = PI / 2.0
+	g.lever = lever
+	var hold := _hold(lever, "%s.switch" % id, Vector3(0, 0.15, 0), Vector3(0.12, 0.05, 0.05))
+	hold.on_hold = func(hand: Hand, _delta: float) -> void:
+		var p := at.global_transform.affine_inverse() * hand.palm.lerp(hand.pinch_at, 0.5) - lever.position
+		lever.rotation.x = clampf(atan2(maxf(p.z, 0.02), p.y) if not id in steps else LEVER_DOWN, LEVER_UP, LEVER_DOWN)
+		if lever.rotation.x > LEVER_DOWN - 0.15 and not id in steps:
+			hand.pulse(0.9, 0.08)
+			hold.drop()
+			_throw(g)
+	hold.on_drop = func(_hand: Hand) -> void:
+		if not id in steps:
+			_swing(lever, LEVER_UP)
+	hold.on_far = func(_hand: Hand) -> void:
+		if not id in steps:
+			_swing(lever, LEVER_DOWN)
+			_throw(g)
+
+
+func _swing(lever: Node3D, to: float) -> void:
+	create_tween().tween_property(lever, "rotation:x", to, 0.18)
+
+
+## A fingertip that moves past a toggle takes it along.
+func _feel_breakers(g: Dictionary) -> void:
+	if g.about.step in steps:
+		return
+	for hand in hands:
+		if not hand.tracked or hand.holding:
+			continue
+		for f in 3:  # thumb, index, middle
+			for i in g.toggles.size():
+				var inv: Transform3D = (g.backs[i] as Node3D).global_transform.affine_inverse()
+				var p := inv * hand.tips[f]
+				if absf(p.x) > 0.03 or p.z > 0.056 or p.z < -0.05:
+					continue
+				var before := (inv * hand.last_tips[f]).y
+				var edge := 0.02 if g.on[i] else -0.02
+				if before > edge and p.y <= edge and g.on[i] or before < edge and p.y >= edge and not g.on[i]:
+					hand.pulse(0.6, 0.02)
+					_flip(g, i)
+
+
+func _flip(g: Dictionary, i: int) -> void:
+	if g.about.step in steps:
+		return
+	g.on[i] = not g.on[i]
 	sounded.emit("switch")
-	_show_breakers()
+	_show_breakers(g)
 
 
-## A lever that's up is on. The numbers and the light ground say the same.
-func _show_breakers() -> void:
-	for i in _on.size():
-		_levers[i].position = Vector3(0, 0.055 if _on[i] else -0.055, 0.015)
-		_breakers[i].paint(Color(0.93, 0.93, 0.93) if _on[i] else Color(0.4, 0.4, 0.42), BLACK)
+## A toggle that's up is on. The light ground says the same.
+func _show_breakers(g: Dictionary) -> void:
+	for i in g.on.size():
+		g.toggles[i].rotation.x = -0.5 if g.on[i] else 0.5
+		g.backs[i].paint(Color(0.62, 0.78, 0.6) if g.on[i] else Color(0.27, 0.28, 0.3), INK)
 
 
-func _throw() -> void:
-	if "power" in steps:
-		return
-	if _on == _mission.panel.want:
+func _throw(g: Dictionary) -> void:
+	var step: String = g.about.step
+	if g.on == g.about.want:
+		g.lever.rotation.x = LEVER_DOWN
 		sounded.emit("power")
-		_finish("power")
-		_show_keypad()
+		_finish(step)
+		if g.about.has("door"):
+			_open(g.about.door)
+		_show_all()
 	else:
 		sounded.emit("wrong")
-		said.emit("The fuses blew. Which breakers feed the keypad?")
-		_on = _mission.panel.start.duplicate()
-		_show_breakers()
+		said.emit("The fuses blew. Which breakers feed the door?")
+		g.on = g.about.start.duplicate()
+		_show_breakers(g)
+		_swing(g.lever, LEVER_UP)
 
 
-# ------------------------------------------------------------------ the keypad and the signs
+# ------------------------------------------------------------------ keypads and signs
 
-func _build_keypad() -> void:
-	var at := _spot(level.data.spots.keypad)
-	_solid(at, Vector3(0.32, 0.5, 0.05), Color(0.62, 0.62, 0.64))
-	_solid(at, Vector3(0.27, 0.085, 0.056), BLACK).position.y = 0.185
-	_screen = _label(at, "", Vector3(0, 0.185, 0.03), 0.055, Color.WHITE)
-	_keys.clear()
+func _build_keypad(g: Dictionary) -> void:
+	var at: Node3D = g.node
+	var id: String = g.about.door
+	_case(at, Vector2(0.3, 0.5), Color(0.33, 0.36, 0.38))
+	Shapes.block(at, Vector3(0.24, 0.075, 0.006), Shapes.paint(Color(0.03, 0.06, 0.05), 0.3), Vector3(0, 0.185, 0.027))
+	g.screen = Shapes.label(at, "", Vector3(0, 0.185, 0.032), 0.052, Color(0.45, 1.0, 0.62))
+	g.typed = ""
+	g.keys = {}
 	var keys := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "Del", "0"]
 	for i in keys.size():
 		var k: String = keys[i]
-		_keys[k] = _use(at, "key" + k, k, Vector3((i % 3 - 1) * 0.092, 0.09 - (i / 3) * 0.088, 0.03), Vector2(0.082, 0.078), _type.bind(k)).text_size(78)
+		var b := _use(at, "%s.key%s" % [id, k], k, Vector3((i % 3 - 1) * 0.082, 0.098 - (i / 3) * 0.078, 0.038), Vector2(0.068, 0.064), _type.bind(g, k))
+		b.text_size(68).thick(0.014, Color(0.5, 0.51, 0.5))
+		g.keys[k] = b
+	_lock_lamp(at, Vector3(0.082, -0.136, 0.03), id)
 
 
-func _type(k: String) -> void:
-	if "door" in steps:
+func _powered(g: Dictionary) -> bool:
+	return g.about.needs.all(func(n: String) -> bool: return n in steps)
+
+
+func _type(g: Dictionary, k: String) -> void:
+	if g.about.step in steps:
 		return
-	if not "power" in steps:
+	if not _powered(g):
 		sounded.emit("wrong")
 		said.emit("The keypad is dead. It needs power.")
 		return
-	typed = typed.left(-1) if k == "Del" else (typed + k).left(4)
+	var length: int = g.about.code.length()
+	g.typed = g.typed.left(-1) if k == "Del" else (g.typed + k).left(length)
 	sounded.emit("tap")
-	if typed.length() == 4:
-		if typed == _mission.code:
-			sounded.emit("door")
-			_finish("door")
-			level.set_door("cellDoor", false)
+	if g.typed.length() == length:
+		if g.typed == g.about.code:
+			_finish(g.about.step)
+			_open(g.about.door)
 		else:
-			typed = ""
+			g.typed = ""
 			sounded.emit("wrong")
 			said.emit("Wrong code")
-	_show_keypad()
+	_show_keypad(g)
 
 
-func _show_keypad() -> void:
-	_screen.text = "Open" if "door" in steps else " ".join(typed.rpad(4, "–").split("")) if "power" in steps else ""
-	for k: String in _keys:
-		_keys[k].paint(Color(0.95, 0.95, 0.95) if "power" in steps else Color(0.42, 0.42, 0.44), BLACK)
+func _show_keypad(g: Dictionary) -> void:
+	var length: int = g.about.code.length()
+	g.screen.text = "Open" if g.about.step in steps else " ".join(g.typed.rpad(length, "–").split("")) if _powered(g) else ""
+	for k: String in g.keys:
+		g.keys[k].paint(Color(0.86, 0.87, 0.84) if _powered(g) else Color(0.4, 0.41, 0.42), INK)
 
 
-func _build_signs() -> void:
-	for i in _mission.signs.size():
-		var at := _spot(level.data.spots.signs[i])
-		_solid(at, Vector3(0.44, 0.54, 0.015), Color(1, 1, 1))
-		var edge := _solid(at, Vector3(0.47, 0.57, 0.01), BLACK)
-		edge.position.z = -0.005
-		_label(at, str(i + 1), Vector3(-0.17, 0.2, 0.01), 0.09)
-		var node := MeshInstance3D.new()
-		node.mesh = symbol(level.data.symbols[int(_mission.signs[i])], 0.15)
-		node.position = Vector3(0, -0.03, 0.01)
-		at.add_child(node)
+func _build_sign(g: Dictionary) -> void:
+	var at: Node3D = g.node
+	Shapes.block(at, Vector3(0.44, 0.54, 0.02), Shapes.paint(DARK, 0.15), Vector3.ZERO, 0.006)
+	Shapes.block(at, Vector3(0.4, 0.5, 0.004), Shapes.paint(Color(0.88, 0.86, 0.79), 0.03), Vector3(0, 0, 0.0105))
+	Shapes.label(at, str(int(g.about.n)), Vector3(-0.145, 0.185, 0.0135), 0.09, INK)
+	Shapes.label(at, "This door" if g.about.of == "cell" else "Door %s" % g.about.label, Vector3(0.05, 0.19, 0.0135), 0.045, INK)
+	var node := Shapes.symbol(_mission.symbols[int(g.about.symbol)], 0.14, INK)
+	node.position = Vector3(0, -0.045, 0.0135)
+	at.add_child(node)
 
 
-## A flat shape from the polygons in level.json.
-static func symbol(polygons: Array, scale_by: float) -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for polygon: Array in polygons:
-		var flat := PackedVector2Array()
-		for p: Array in polygon:
-			flat.append(Vector2(p[0], -p[1]) * scale_by)
-		for i in Geometry2D.triangulate_polygon(flat):
-			st.add_vertex(Vector3(flat[i].x, flat[i].y, 0))
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_color = BLACK
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	st.set_material(material)
-	return st.commit()
+# ------------------------------------------------------------------ keycards
+
+func _build_card(g: Dictionary) -> void:
+	var color: String = g.about.color
+	var card := _hold(self, "card-" + color, Vector3.ZERO, Vector3(0.11, 0.07, 0.03))
+	# It lies on something, to be read from the front.
+	card.global_transform = g.node.global_transform * Transform3D(Basis(Vector3.RIGHT, -PI / 2.0), Vector3(0, 0.003, 0))
+	var paper := Shapes.paint(Color(0.93, 0.93, 0.9), 0.2, 0.15)
+	var ink := Shapes.paint(CARD_COLORS[color], 0.2, 0.35)
+	Shapes.block(card, Vector3(0.104, 0.066, 0.0025), paper)
+	for z: float in [-1.0, 1.0]:
+		Shapes.block(card, Vector3(0.104, 0.024, 0.0006), ink, Vector3(0, 0.0205, z * 0.0014))
+	Shapes.label(card, "Exit" if color == "exit" else color.capitalize(), Vector3(0, -0.01, 0.0018), 0.02, INK)
+	_cards[color] = {"grip": card, "ink": ink}
+	card.on_take = func(hand: Hand) -> void: _take_card(color, hand)
+	card.on_far = func(hand: Hand) -> void: card.take(hand)
+	card.on_hold = func(hand: Hand, delta: float) -> void:
+		var t := hand.aim.global_transform
+		var want := Transform3D(Basis(-t.basis.z, t.basis.y, t.basis.x), hand.pinch_at - t.basis.z * 0.035)
+		card.global_transform = card.global_transform.interpolate_with(want, minf(delta * 25.0, 1.0))
+	card.on_drop = func(_hand: Hand) -> void: _hang(color)
+	card.glow = func(on: bool) -> void: ink.set_shader_parameter("alight", 0.9 if on else 0.35)
 
 
-# ------------------------------------------------------------------ the keycard
-
-func _build_card() -> void:
-	var node := Node3D.new()
-	node.position = Level.to_place(level.data.spots.cards[_mission.card]) + Vector3(0, 0.012, 0)
-	# Lies on the desk, to be read from the chair's side.
-	node.rotation_degrees = Vector3(-90, 180 if _mission.card != "108" else 0, 0)
-	_dealt.add_child(node)
-	_card = _use(node, "card", "Keycard", Vector3.ZERO, Vector2(0.19, 0.12), _take_card)
-	_card.text_size(110)
-	_card.set_strong(true)
+func _take_card(color: String, _hand: Hand) -> void:
+	var card: Grip = _cards[color].grip
+	if card.get_parent() != self:
+		card.reparent(self)
+	if not "card-" + color in steps:
+		sounded.emit("card")
+		_finish("card-" + color)
 
 
-func _take_card() -> void:
-	_card.visible = false
-	sounded.emit("card")
-	_finish("card")
+## A card that isn't held hangs on the left sleeve, so it's never lost.
+func _hang(color: String) -> void:
+	var card: Grip = _cards[color].grip
+	if hands.is_empty():
+		card.visible = false
+		return
+	var hung := 0
+	for c: Dictionary in _cards.values():
+		if c.grip != card and c.grip.get_parent() == hands[0].wrist:
+			hung += 1
+	card.reparent(hands[0].wrist, false)
+	card.transform = hands[0].badge(hung)
+
+
+func _build_reader(g: Dictionary) -> void:
+	var at: Node3D = g.node
+	var color: String = g.about.color
+	_case(at, Vector2(0.17, 0.27), Color(0.2, 0.22, 0.24))
+	Shapes.block(at, Vector3(0.17, 0.05, 0.004), Shapes.paint(CARD_COLORS[color], 0.2, 0.35), Vector3(0, 0.105, 0.026))
+	Shapes.label(at, g.about.label, Vector3(0, 0.105, 0.03), 0.036, Color.WHITE if color != "yellow" else INK)
+	g.face = _use(at, "%s.reader" % g.about.door, "Hold\ncard here", Vector3(0, -0.025, 0.03), Vector2(0.13, 0.14), _swipe.bind(g)).text_size(48)
+	_lock_lamp(at, Vector3(0, -0.112, 0.03), g.about.door)
+	g.was_near = false
+
+
+## Bringing a card to the reader is enough, in the hand or on the sleeve.
+func _feel_card(g: Dictionary) -> void:
+	if _opened.has(g.about.door):
+		return
+	var here: Vector3 = g.face.global_position
+	var near := ""
+	for color: String in _cards:
+		if "card-" + color in steps and _cards[color].grip.global_position.distance_to(here) < 0.13:
+			if near == "" or color == g.about.color:
+				near = color
+	if near != "" and near != g.was_near:
+		_read(g, near)
+	g.was_near = near
+
+
+func _swipe(g: Dictionary) -> void:
+	_read(g, g.about.color if "card-" + g.about.color in steps else "")
+
+
+func _read(g: Dictionary, color: String) -> void:
+	var door: String = g.about.door
+	if _opened.has(door):
+		return
+	var want: String = g.about.color
+	if color != want:
+		sounded.emit("wrong")
+		said.emit("Locked. You need the %s card." % want if color == "" else "Wrong card. This door takes the %s one." % want)
+	elif door == "exit" and not "alarm" in steps:
+		sounded.emit("wrong")
+		said.emit("The exit alarm is still on. Turn it off first.")
+	else:
+		if door == "exit":
+			steps.append("open")  # the server hears about it once the player is outside
+			said.emit("It’s open. Run!" if level.stairs_at("exit") == null else "It’s open. Take the stairs down.")
+		else:
+			_finish(g.about.step)
+		_open(door)
+
+
+func _show_reader(g: Dictionary) -> void:
+	g.face.paint(Color(0.7, 0.88, 0.72) if _opened.has(g.about.door) else Color(0.74, 0.76, 0.76), INK)
+	g.face.say("Open" if _opened.has(g.about.door) else "Hold\ncard here")
+
+
+## Beside a door that a fuse panel somewhere else opens.
+func _build_lamp(g: Dictionary) -> void:
+	var at: Node3D = g.node
+	_case(at, Vector2(0.17, 0.2), Color(0.33, 0.36, 0.38))
+	Shapes.label(at, g.about.label, Vector3(0, 0.05, 0.028), 0.045, Color.WHITE)
+	Shapes.label(at, "Power lock", Vector3(0, 0.005, 0.028), 0.024, Color.WHITE)
+	_lock_lamp(at, Vector3(0, -0.05, 0.03), g.about.door)
 
 
 # ------------------------------------------------------------------ the exit alarm
 
-func _build_alarm() -> void:
-	var at := _spot(level.data.spots.alarm)
-	_solid(at, Vector3(0.62, 0.6, 0.05), Color(0.62, 0.62, 0.64))
-	_label(at, "Exit alarm  %s" % _mission.alarm.model, Vector3(-0.04, 0.24, 0.027), 0.055)
-	var lamp := _solid(at, Vector3(0.045, 0.045, 0.06), Color(0.95, 0.05, 0.03))
-	lamp.position = Vector3(0.26, 0.24, 0)
-	_lamp = lamp.mesh.material
-	_wires.clear()
-	_cut = []
-	var wires: Array = _mission.alarm.wires
-	for i in wires.size():
-		var x := (i - (wires.size() - 1) / 2.0) * 0.112
-		var b := _use(at, "wire" + wires[i], "", Vector3(x, 0.03, 0.032), Vector2(0.032, 0.28), _cut_wire.bind(wires[i]))
-		b.paint(WIRE_COLORS[wires[i]], BLACK)
-		var stubs := Node3D.new()
-		stubs.visible = false
-		at.add_child(stubs)
-		for y: float in [0.13, -0.075]:
-			var stub := _solid(stubs, Vector3(0.032, 0.075, 0.006), WIRE_COLORS[wires[i]])
-			stub.position = Vector3(x, y, 0.03)
-			stub.rotation.z = 0.25 if y > 0 else -0.3
-		_label(at, wires[i].capitalize(), Vector3(x, -0.17, 0.027), 0.038)
-		_wires[wires[i]] = {"button": b, "stubs": stubs}
-	_label(at, "Cut in order", Vector3(0, -0.245, 0.027), 0.04)
+func _build_alarm(g: Dictionary) -> void:
+	var at: Node3D = g.node
+	_case(at, Vector2(0.68, 0.58))
+	Shapes.block(at, Vector3(0.58, 0.33, 0.004), Shapes.paint(DARK, 0.05), Vector3(0, -0.005, 0.026))
+	_plate(at, "Exit alarm  %s" % g.about.model, Vector3(-0.05, 0.215, 0.028), 0.045, 0.44)
+	g.lamp = Shapes.paint(RED, 0.4, 0.9)
+	Shapes.block(at, Vector3(0.045, 0.045, 0.02), g.lamp, Vector3(0.27, 0.215, 0.03), 0.008)
+	Shapes.label(at, "Pull the wires out in order", Vector3(0, -0.235, 0.028), 0.03, INK)
+	g.cut = []
+	g.wires = {}
+	var brass := Shapes.paint(Color(0.72, 0.6, 0.32), 0.35)
+	for i in g.about.wires.size():
+		var color: String = g.about.wires[i]
+		var x: float = (i - (g.about.wires.size() - 1) / 2.0) * 0.112
+		var ink := Shapes.paint(WIRE_COLORS[color], 0.3, 0.2)
+		for y: float in [0.13, -0.095]:
+			Shapes.block(at, Vector3(0.034, 0.024, 0.02), brass, Vector3(x, y, 0.036), 0.004)
+		Shapes.label(at, color.capitalize(), Vector3(x, -0.135, 0.03), 0.032, Color.WHITE)
+		var hold := _hold(at, "wire-" + color, Vector3(x, 0.018, 0.045), Vector3(0.03, 0.17, 0.03))
+		var halves := [Shapes.tube(at, 0.0075, 0.0075, 1.0, 7, ink), Shapes.tube(at, 0.0075, 0.0075, 1.0, 7, ink)]
+		g.wires[color] = {"hold": hold, "halves": halves, "x": x}
+		_lay(g, color, Vector3(x, 0.018, 0.047))
+		hold.on_hold = func(hand: Hand, _delta: float) -> void:
+			var p := at.global_transform.affine_inverse() * hand.pinch_at
+			var rest := Vector3(x, 0.018, 0.047)
+			var off := (p - rest) * Vector3(1, 0.6, 1)
+			off.z = maxf(off.z, 0.0)
+			_lay(g, color, rest + off)
+			if off.length() > 0.075:
+				hand.pulse(0.9, 0.05)
+				hold.drop()
+				_cut_wire(g, color)
+		hold.on_drop = func(_hand: Hand) -> void: _lay(g, color, Vector3(x, 0.018, 0.047))
+		hold.on_far = func(_hand: Hand) -> void: _cut_wire(g, color)
+		hold.glow = func(on: bool) -> void: ink.set_shader_parameter("alight", 0.8 if on else 0.2)
 
 
-func _snip(color: String) -> void:
-	_wires[color].button.visible = false
-	_wires[color].stubs.visible = true
-
-
-func _cut_wire(color: String) -> void:
-	if "alarm" in steps:
+## Lays a wire from its upper to its lower screw, by way of a point.
+func _lay(g: Dictionary, color: String, by: Vector3) -> void:
+	var w: Dictionary = g.wires[color]
+	if color in g.cut:
 		return
-	var order: Array = _mission.alarm.order
-	if order[_cut.size()] == color:
-		_cut.append(color)
-		_snip(color)
+	_stretch(w.halves[0], Vector3(w.x, 0.122, 0.047), by)
+	_stretch(w.halves[1], by, Vector3(w.x, -0.087, 0.047))
+
+
+static func _stretch(tube: Node3D, from: Vector3, to: Vector3) -> void:
+	var way := to - from
+	var up := way.normalized()
+	var side := up.cross(Vector3.FORWARD if absf(up.z) < 0.9 else Vector3.RIGHT).normalized()
+	tube.transform = Transform3D(Basis(side, up * way.length(), side.cross(up)), (from + to) / 2.0)
+
+
+## Two loose ends.
+func _snip(g: Dictionary, color: String) -> void:
+	var w: Dictionary = g.wires[color]
+	w.hold.enabled = false
+	_stretch(w.halves[0], Vector3(w.x, 0.122, 0.047), Vector3(w.x + 0.02, 0.06, 0.08))
+	_stretch(w.halves[1], Vector3(w.x - 0.025, -0.03, 0.075), Vector3(w.x, -0.087, 0.047))
+
+
+func _cut_wire(g: Dictionary, color: String) -> void:
+	if "alarm" in steps or color in g.cut:
+		return
+	var order: Array = g.about.order
+	if order[g.cut.size()] == color:
+		_snip(g, color)
+		g.cut.append(color)
 		sounded.emit("snip")
-		if _cut == order:
-			_lamp.albedo_color = BLACK
+		if g.cut == order:
+			g.lamp.set_shader_parameter("tint", GREEN)
 			_finish("alarm")
 	else:
-		_cut = []
-		for w: String in _wires:  # it has spare wires
-			_wires[w].button.visible = true
-			_wires[w].stubs.visible = false
+		g.cut = []
+		for w: String in g.wires:  # it has spare wires
+			g.wires[w].hold.enabled = true
+			_lay(g, w, Vector3(g.wires[w].x, 0.018, 0.047))
 		said.emit("Wrong wire! They heard that. Hide!")
-		siren.emit(Level.to_place(level.data.spots.alarm.at))
-
-
-# ------------------------------------------------------------------ the way out
-
-func _build_reader() -> void:
-	var at := _spot(level.data.spots.reader)
-	_solid(at, Vector3(0.22, 0.32, 0.05), Color(0.62, 0.62, 0.64))
-	_label(at, "Exit", Vector3(0, 0.115, 0.027), 0.055)
-	_use(at, "reader", "Swipe\ncard", Vector3(0, -0.03, 0.03), Vector2(0.17, 0.2), _swipe).text_size(70).set_strong(true)
-
-
-func _swipe() -> void:
-	if "opened" in steps:
-		return
-	if not "card" in steps:
-		sounded.emit("wrong")
-		said.emit("Locked. You need the keycard.")
-	elif not "alarm" in steps:
-		sounded.emit("wrong")
-		said.emit("The exit alarm is still on. Turn it off in the server room.")
-	else:
-		sounded.emit("door")
-		steps.append("opened")
-		level.set_door("exitDoor", false)
-		said.emit("It’s open. Run!")
+		siren.emit(g.node.global_position)

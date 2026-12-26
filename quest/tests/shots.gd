@@ -1,22 +1,22 @@
 extends SceneTree
 ## Pictures of the game without a headset, to check how it looks. Opens a window.
-##   OUT=folder godot --xr-mode off --path quest --resolution 1200x900 --script res://tests/shots.gd
-
-const MISSION := {
-	"panel": {"tag": "K4", "start": [true, false, false, true, false, true], "want": [true, true, false, false, false, false]},
-	"signs": [1, 5, 7, 9], "code": "1234", "card": "103",
-	"alarm": {"model": "AX-17", "wires": ["blue", "white", "red", "black", "yellow"], "order": ["red", "blue", "white"]},
-}
+##   node tools/sample-floor.mjs folder
+##   FLOOR=folder OUT=folder godot --xr-mode off --path quest --resolution 1200x900 --script res://tests/shots.gd
 
 var game: Node3D
 var out := OS.get_environment("OUT")
+var floor_at := OS.get_environment("FLOOR")
 
 
 func _initialize() -> void:
 	shoot.call_deferred()
 
 
+## ONLY=a,b takes just those.
 func snap(file: String) -> void:
+	var only := OS.get_environment("ONLY")
+	if only != "" and not file in only.split(","):
+		return
 	for i in 3:
 		await process_frame
 	await RenderingServer.frame_post_draw
@@ -28,9 +28,22 @@ func look(from: Vector3, at: Vector3, fov := 75.0) -> void:
 	game.camera.fov = fov
 
 
-func hold(hand: Hand, at: Vector3, to: Vector3) -> void:
+## Puts a hand somewhere, pointing at something, with its fingers as given.
+func hold(hand: Hand, at: Vector3, to: Vector3, pull := 0.0, squeeze := 0.0, thumb := true, up := Vector3.UP) -> void:
 	hand.simulated = true
-	hand.aim.look_at_from_position(game.camera.global_transform * at, to)
+	hand.aim.look_at_from_position(at, to, up)
+	hand.pull = pull
+	hand.squeeze = squeeze
+	hand.on_trigger = pull > 0.0
+	hand.thumb_down = thumb
+	hand.update(1.0)
+	hand.light(game.building.light_at(at) if game.building else Vector3.ONE * 0.8)
+
+
+## In front of a gadget, as someone would stand.
+func face(g: Dictionary, away: float, up := 0.12, fov := 60.0) -> void:
+	var node: Node3D = g.node
+	look(node.global_transform * Vector3(0.12, up, away), node.global_position, fov)
 
 
 func shoot() -> void:
@@ -38,69 +51,145 @@ func shoot() -> void:
 	root.add_child(game)
 	root.msaa_3d = Viewport.MSAA_4X
 	game.finder.stop()
-	look(Vector3(14, 1.6, 40), Vector3(14, 1.45, 30))
+	var at: Vector3 = game.LOBBY_AT + Vector3(0, 1.6, 0)
+	look(at, at + Vector3(0, -0.15, -10))
 	game.lobby.place(game.camera.global_transform)
 	game.lobby.show_games([{"id": "a", "name": "Robin"}])
-	hold(game.hands[1], Vector3(0.2, -0.25, -0.4), Vector3(14.1, 1.52, 39.1))
+	await process_frame
+	hold(game.hands[1], at + Vector3(0.2, -0.3, -0.4), at + Vector3(0.1, -0.1, -0.9))
 	await snap("lobby")
-	game.lobby.show_ready("You’re in", "The people with phones have the plans of the building. Talk to them the whole time, you can’t get out alone.\n\nThe host starts the game on their phone.")
-	await snap("ready")
+	game.hands[1].visible = false
+	game.lobby.show_page("server")
+	game.lobby.address = "sneak.example.workers.dev"
+	game.lobby._show()
+	await snap("server")
+	game.lobby.show_page("games")
+	game.lobby.show_games([])
+	game.lobby.show_note("sneak.example.workers.dev", "")
+	await snap("none")
 
-	game._begin({"run": 1, "shot": 0, "seconds": 0, "mission": MISSION, "done": []})
+	var mission: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(floor_at.path_join("mission.json")))
+	var before := Time.get_ticks_usec()
+	game.run = 1
+	print("built ", await game._begin({"run": 1, "rules": {}, "shot": 0, "seconds": 0, "mission": mission, "done": []}, FileAccess.get_file_as_bytes(floor_at.path_join("building.bin"))), " in %d ms" % ((Time.get_ticks_usec() - before) / 1000))
 	game.status.visible = false
 	game.set_process(false)
 	game.laser.visible = false
 	game.veil.visible = false
-	look(Vector3(4.3, 1.6, 4.2), Vector3(0.6, 1.1, 1.2))
+	mission = game.level.data
+	var p: Puzzles = game.puzzles
+	var right: Hand = game.hands[1]
+	var left: Hand = game.hands[0]
+	for h: Hand in game.hands:
+		h.visible = false
+		h.show_hint(false)
+	for g in p._gadgets:
+		g.node.visible = true
+	var spawn := Level.to_place(mission.spawn.at) + Vector3(0, 1.6, 0)
+	look(spawn, spawn + Vector3(0, -0.12, -1).rotated(Vector3.UP, deg_to_rad(mission.spawn.turn)), 85)
 	await snap("cell")
-	look(Vector3(2.2, 1.6, 1.2), Vector3(3.1, 1.2, 5))
-	hold(game.hands[1], Vector3(0.2, -0.3, -0.45), Vector3(3.55, 1.3, 4.9))
-	hold(game.hands[0], Vector3(-0.25, -0.35, -0.4), Vector3(1.5, 1.0, 4.9))
-	await snap("cell-door")
-	game.hands[0].visible = false
-	game.hands[1].visible = false
-	look(Vector3(0.95, 1.5, 2.6), Vector3(0, 1.35, 2.6))
-	await snap("panel")
-	look(Vector3(3.55, 1.45, 4.1), Vector3(3.55, 1.3, 5))
-	await snap("keypad")
 
+	# Fingers at work
+	var panel := p.gadget("panel", "power")
+	var node: Node3D = panel.node
+	face(panel, 0.75)
+	right.visible = true
+	var toggle: Vector3 = node.global_transform * Vector3(-0.04, -0.02, 0.05)
+	hold(right, node.global_transform * Vector3(0.0, -0.06, 0.17), toggle, 0.0, 1.0)
+	await snap("panel")
+	hold(right, node.global_transform * Vector3(0.27, 0.0, 0.26), node.global_transform * Vector3(0.255, 0.1, 0.0), 1.0, 1.0)
+	await snap("lever")
+	var keypad := p.gadget("keypad", "door")
+	p.steps.append("power")
+	keypad.typed = "47"
+	p._show_all()
+	node = keypad.node
+	face(keypad, 0.55)
+	hold(right, node.global_transform * Vector3(0.04, -0.05, 0.13), node.global_transform * Vector3(0.0, 0.03, 0.03), 0.0, 1.0)
+	await snap("keypad")
+	var alarm := p.gadget("alarm")
+	node = alarm.node
+	face(alarm, 0.7)
+	hold(right, node.global_transform * Vector3(0.03, -0.04, 0.2), node.global_transform * Vector3(0.0, 0.0, 0.03), 1.0, 0.0)
+	var w: String = alarm.about.wires[2]
+	p._lay(alarm, w, node.global_transform.affine_inverse() * right.pinch_at)
+	await snap("alarm")
+
+	# A card, on its desk and in the hand
+	var card: Dictionary = p._gadgets.filter(func(g: Dictionary) -> bool: return g.type == "card")[0]
+	node = card.node
+	look(node.global_transform * Vector3(0.1, 0.75, 0.6), node.global_position, 65)
+	right.visible = false
+	await snap("card")
+	right.visible = true
+	left.visible = true
+	var eye: Vector3 = game.camera.global_position
+	hold(right, game.camera.global_transform * Vector3(0.12, -0.12, -0.42), game.camera.global_transform * Vector3(-0.1, 0.0, -0.8), 1.0, 0.0)
+	var grip: Grip = p._cards[card.about.color].grip
+	grip.take(right)
+	grip.hold(right, 1.0)
+	hold(left, game.camera.global_transform * Vector3(-0.14, -0.1, -0.42), game.camera.global_transform * Vector3(0.25, 0.05, -0.55), 0.0, 0.3)
+	for c: String in p._cards:
+		if c != card.about.color:
+			p._hang(c)
+	await snap("sleeve")
+	grip.drop()
+	left.visible = false
+	right.visible = false
+	for r in p._gadgets.filter(func(g: Dictionary) -> bool: return g.type == "reader").slice(0, 1):
+		look(r.node.global_transform * Vector3(-0.7, 0.35, 1.6), r.node.global_transform * Vector3(-0.5, -0.05, 0), 80)
+		await snap("reader")
+		p._open(r.about.door, true)
+		await snap("reader-open")
+
+	# A guard
+	var hall: Array = mission.guards[0].path
+	var a := Vector3(hall[0][0], 0, hall[0][1])
+	var b := Vector3(hall[1][0], 0, hall[1][1])
+	var way := (b - a).normalized()
 	var g: Guard = game.guards[0]
-	g.position = Vector3(8.5, 0, 6.2)
-	g.facing = PI / 2.0 + 0.2
-	g._stride = 1.0
-	g._moving = 1.15
-	for i in 30:
-		g._animate(0.004)
+	for other: Guard in game.guards:
+		other.visible = other == g
+	g.position = a + way * 4.5
+	g.facing = atan2(way.x, way.z) + 0.25
+	g._moving = 1.1
+	g._animate(0.3)
+	g.light(game.building.light_at(g.position))
 	g._draw_fan(g.position)
-	look(Vector3(3.2, 1.6, 6.5), Vector3(9, 1.2, 6.2))
+	look(a + way * 0.3 + Vector3(0, 1.6, 0), g.position + Vector3(0, 1.1, 0), 75)
+	g._moves.advance(0.45)
 	await snap("corridor")
 	g.mode = Guard.Mode.AIM
 	g._moving = 0.0
-	g.facing = g._toward(Vector2(6.4, 6.6))
-	for i in 60:
-		g._animate(0.03)
-	look(Vector3(6.4, 1.6, 6.6), Vector3(8.5, 1.35, 6.2), 60)
+	g.position = a + way * 2.6
+	g.facing = g._toward(Vector2(a.x, a.z))
+	g._animate(0.1)
+	g._moves.advance(0.8)
+	look(a + way * 0.3 + Vector3(0, 1.6, 0), g.position + Vector3(0, 1.25, 0), 60)
 	await snap("aim")
-	game.veil._hole = 0.4
-	game.veil._tint = Color(0.9, 0.04, 0.02, 0.8)
-	for i in 20:
-		game.veil.update(0.05, 0.0, 0.8, false)
-	await snap("danger")
-	game.veil.visible = false
-	var b: Guard = game.guards[1]
-	b.position = Vector3(10, 0, 8.1)
-	b.facing = -PI / 2.0
-	b._animate(0.01)
-	b._draw_fan(b.position)
-	look(Vector3(3.2, 1.6, 10.6), Vector3(12, 0.9, 9.6))
-	await snap("office")
-	look(Vector3(7.1, 0.95, 10.6), Vector3(10.4, 1.3, 8.2))
-	await snap("crouched")
-	look(Vector3(14.3, 1.5, 0.75), Vector3(14.45, 0.75, 1.7))
-	await snap("card")
-	look(Vector3(25, 1.5, 19.9), Vector3(25, 1.35, 21))
-	await snap("alarm")
-	look(Vector3(8.6, 1.6, 17), Vector3(11.6, 1.1, 21))
-	await snap("lobby107")
+	look(g.position + g.ahead() * 0.7 + g.ahead().cross(Vector3.UP) * 0.75 + Vector3(0, 1.5, 0), g.position + g.ahead() * 0.25 + Vector3(0, 1.3, 0), 65)
+	await snap("gun")
+	# The stairs down: the landing, the flight, and the next floor's landing
+	var well: Stairs = game.level.stairs_at("exit")
+	p.level.set_door("exit", false)
+	var eye_at := func(u: float, v: float, y: float) -> Vector3:
+		var q := well.world(Vector2(u, v))
+		return Vector3(q.x, y, q.y)
+	p._open("exit", true)
+	look(eye_at.call(0, -1.6, 1.6), eye_at.call(-0.15, 3, 0.7), 80)
+	await snap("stairs-door")
+	look(eye_at.call(-0.5, 0.5, 1.6), eye_at.call(-0.7, 3.5, -0.9), 85)
+	await snap("stairs-down")
+	look(eye_at.call(0.65, 4.6, -0.05), eye_at.call(0.4, 0.5, -2.4), 85)
+	await snap("stairs-turn")
+	p.shut("exit")
+	game.walker.stairs = well
+	game._go_down()
+	well = game.level.stairs_at("entry")
+	game.status.visible = false
+	look(eye_at.call(0.8, 1.7, 1.75), eye_at.call(-0.5, 0.7, 0.9), 85)
+	await snap("landing")
+	look(eye_at.call(0.75, 0.45, 1.6), eye_at.call(-0.75, 1.6, 0.75), 85)
+	await snap("blocked")
 	print("draw calls %d, triangles %d" % [Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)])
 	quit()

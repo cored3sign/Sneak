@@ -5,51 +5,91 @@ const pts = (list) => list.map(([x, y]) => `${f(x)},${f(y)}`).join(" ");
 
 export const WIRES = { red: "#e5301f", yellow: "#ffd23b", blue: "#2f7bff", green: "#1fae5b", white: "#ffffff", black: "#0b0b0b" };
 
-// ---------------------------------------------------------------- the blueprint
-const FURNITURE = new Set(["desk", "partition", "cabinet", "shelf", "counter", "table", "reception", "sofa", "rack", "crate"]);
+// Keycards, and the locks they open.
+export const CARDS = { blue: "#4d92ff", green: "#35c26b", yellow: "#ffd23b", purple: "#b47cf0", exit: "#ff6a57" };
 
-// papers may be missing, for the picture on the home page.
-export function blueprint(level, papers) {
-  const [w, d] = level.size, m = 1.2;
-  const rect = ([x0, , z0, x1, , z1], cls) => `<rect class="${cls}" x="${f(x0)}" y="${f(z0)}" width="${f(x1 - x0)}" height="${f(z1 - z0)}"/>`;
+// ---------------------------------------------------------------- the blueprint
+// `plan` is what planOf() in server/mission.js gives. Without `notes` it's just the building.
+export function blueprint(plan, notes = true) {
+  const [w, d] = plan.size, m = 1.2;
+  const rect = ([x0, z0, x1, z1], cls) => `<rect class="${cls}" x="${f(x0)}" y="${f(z0)}" width="${f(x1 - x0)}" height="${f(z1 - z0)}"/>`;
+  const { up: from, down } = plan.stairs, deep = 5.3, tops = [from, down].filter(Boolean), room = (out) => (tops.some((s) => s.out === out) ? deep : 0);
+  const north = m + room("n"), south = m + room("s");
   const grid = [];
-  for (let x = 0; x <= w; x += 1) grid.push(`M${x} ${-m}V${d + m}`);
-  for (let z = 0; z <= d; z += 1) grid.push(`M${-m} ${z}H${w + m}`);
-  const things = level.boxes.filter((b) => b.solid && FURNITURE.has(b.k)).map((b) => rect(b.b, b.k === "partition" ? "wall" : "thing"));
-  const walls = level.boxes.filter((b) => b.k === "wall" || b.k === "pillar").map((b) => rect(b.b, "wall"));
-  const names = level.rooms.map(({ id, name, r: [x, z, rw, rd] }) => {
-    // Two rooms have something in the middle: desks, and a guard's round.
-    const [cx, cz] = { 110: [13.85, 10.36], 107: [8.8, 18.2] }[id] ?? [x + rw / 2, z + rd / 2];
-    return `<g class="room"><text class="number" x="${f(cx)}" y="${f(cz)}">${id}</text><text class="name" x="${f(cx)}" y="${f(cz + 0.74)}">${name}</text></g>`;
-  });
-  const { spots } = level;
-  const [ex, , ez] = spots.exitDoor.at;
+  for (let x = 0; x <= w; x += 1) grid.push(`M${x} ${f(-north)}V${f(d + south)}`);
+  for (let z = -Math.floor(room("n")); z <= d + room("s"); z += 1) grid.push(`M${-m} ${z}H${f(w + m)}`);
+  const exit = plan.doors.find((q) => q.id === "exit"), up = exit.out === "n" ? -1 : 1;
   const out = [
-    `<path class="grid" d="${grid.join("")}"/>`, ...things, ...walls, ...names,
-    `<path class="exit" d="M${ex} ${ez - 0.9}v1.5m-.4-.45l.4.45l.4-.45"/><text class="mark" x="${ex + 0.65}" y="${ez + 0.75}" style="text-anchor:start">Exit</text>`,
+    `<path class="grid" d="${grid.join("")}"/>`, ...plan.things.map((b) => rect(b, "thing")), ...plan.walls.map((b) => rect(b, "wall")),
+    ...(from ? [stairwell(from, `From floor ${plan.number + 1}`)] : []),
+    down ? stairwell(down, `Down to floor ${plan.number - 1}`, true) : `<path class="exit" d="M${f(exit.x)} ${f(exit.z - up * 0.7)}v${1.5 * up}m-.4 ${-0.45 * up}l.4 ${0.45 * up}l.4 ${-0.45 * up}"/><text class="mark" x="${f(exit.x + 0.65)}" y="${f(exit.z + (up > 0 ? 0.85 : -0.45))}" style="text-anchor:start">Exit</text>`,
   ];
-  if (papers) {
-    out.push(...level.guards.map((g) => round(g)));
-    const start = spots.spawn.at, alarm = spots.alarm.at, card = level.rooms.find((r) => r.id === papers.card).r;
-    out.push(
-      `<text class="mark" x="${start[0]}" y="${start[2] - 1.4}">Start</text>`,
-      `<text class="mark" x="${alarm[0] - 0.4}" y="${alarm[2] - 0.35}">Exit alarm</text>`,
-      `<ellipse class="pencil" cx="${card[0] + card[2] / 2}" cy="${card[1] + card[3] / 2 + 0.1}" rx="${f(card[2] / 2 - 0.35)}" ry="1.5" transform="rotate(-4 ${card[0] + card[2] / 2} ${card[1] + card[3] / 2})"/>`,
-      `<text class="note" x="${card[0] + card[2] / 2}" y="${card[1] + card[3] / 2 - 1.55}">Keycard is here</text>`,
-    );
+  if (notes) out.push(...plan.guards.map((g, i) => round(g, plan.guards.slice(0, i).filter((o) => Math.hypot(o.path[0][0] - g.path[0][0], o.path[0][1] - g.path[0][1]) < 1.1).length)), ...plan.doors.filter((q) => q.id !== "exit").map(lock));
+  // Names go where the fewest notes are.
+  const busy = notes ? [...plan.gadgets.filter((g) => g.type !== "reader" && g.type !== "keypad" && g.type !== "lamp").map((g) => [g.x, g.z]), plan.start, ...plan.guards.map((g) => g.path[0])] : [];
+  for (const { id, name, r: [x, z, rw, rd] } of plan.rooms) {
+    let best = [x + rw / 2, z + rd / 2], most = -1;
+    for (const a of [0.5, 0.35, 0.65]) for (const b of [0.5, 0.36, 0.66, 0.24, 0.78]) {
+      const c = [x + Math.min(Math.max(rw * a, 1.9), rw - 1.9), z + rd * b], room = Math.min(1.7, ...busy.map(([p, q]) => Math.hypot((p - c[0]) * 0.75, q - c[1] - 0.1)));
+      if (room > most + 0.05) [best, most] = [c, room];
+    }
+    out.push(`<g class="room"><text class="number" x="${f(best[0])}" y="${f(best[1] + 0.1)}">${id}</text><text class="name" x="${f(best[0])}" y="${f(best[1] + 0.8)}">${name}</text></g>`);
   }
-  return `<svg class="plan" viewBox="${-m} ${-m} ${w + 2 * m} ${d + 2 * m}" role="img" aria-label="Blueprint of ${level.name}">${out.join("")}</svg>`;
+  if (notes) out.push(...plan.gadgets.map(mark), `<g class="you"><circle cx="${f(plan.start[0])}" cy="${f(plan.start[1])}" r=".3"/><text class="mark" x="${f(plan.start[0])}" y="${f(plan.start[1] + 0.95)}">Start</text></g>`);
+  return `<svg class="plan" viewBox="${-m} ${f(-north)} ${f(w + 2 * m)} ${f(d + north + south)}" role="img" aria-label="Blueprint of floor ${plan.number}">${out.join("")}</svg>`;
 }
 
+// A stairwell outside the wall: two flights, and an arrow on the one to take. The way
+// further down from where they come in is crossed out.
+function stairwell({ x, z, out }, text, down = false) {
+  const s = out === "n" ? -1 : 1, at = (u, v) => `${f(x + u * s)} ${f(z + v * s)}`; // as it's turned in the building
+  const treads = Array.from({ length: 9 }, (_, i) => `M${at(-1.3, 1.5 + i * 0.306)}L${at(1.3, 1.5 + i * 0.306)}`).join("");
+  const way = down ? `<path class="exit" d="M${at(0, 0.5)}L${at(-0.65, 1)}L${at(-0.65, 3.4)}M${at(-1, 3)}L${at(-0.65, 3.5)}L${at(-0.3, 3)}"/>`
+    : `<path class="blocked" d="M${at(-1.2, 1.6)}L${at(-0.1, 2.7)}M${at(-0.1, 1.6)}L${at(-1.2, 2.7)}"/>`;
+  return `<g class="stairs"><path class="tread" d="${treads}M${at(0, 1.5)}L${at(0, 3.95)}"/><path class="shaft" d="M${at(-1.3, 0)}L${at(-1.3, 5.2)}L${at(1.3, 5.2)}L${at(1.3, 0)}"/>${way}<text class="mark" x="${f(x + (x < 6 ? 1.8 : -1.8))}" y="${f(z + s * 2.6 + 0.2)}" style="text-anchor:${x < 6 ? "start" : "end"}">${text}</text></g>`;
+}
+
+// A locked door: a bar across it, in the color of its card if it takes one.
+const lock = ({ x, z, w, color }) => `<rect class="lock" x="${f(x - w / 2)}" y="${f(z - 0.17)}" width="${f(w)}" height=".34" style="fill:${color ? CARDS[color] : "#ff6a57"}"/>`;
+
+// Where things are, in pencil: a card, a sign, a fuse panel (bolt), the alarm (bell).
+function mark({ type, x, z, color, n }) {
+  const at = (inside) => `<g class="note ${type}" transform="translate(${f(x)} ${f(z)})">${inside}</g>`;
+  if (type === "card") return at(`<rect x="-.45" y="-.3" width=".9" height=".6" style="fill:${CARDS[color]}"/><path d="M-.45 -.08H.45"/>`);
+  if (type === "sign") return at(`<rect x="-.3" y="-.3" width=".6" height=".6"/><text y=".19">${n}</text>`);
+  if (type === "panel") return at(`<circle r=".42"/><path d="M.1-.3L-.16.06H.02L-.08.3L.18-.06H0Z"/>`);
+  if (type === "alarm") return at(`<circle r=".42"/><path d="M-.24.14H.24C.14.06.16-.02.16-.1A.16.16 0 0 0-.16-.1C-.16-.02-.14.06-.24.14ZM-.06.2H.06V.26H-.06Z"/>`);
+  return "";
+}
+
+// ---------------------------------------------------------------- what opens what
+const list = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`);
+// { id, step, title, how } for each locked door, in the order of the room numbers, exit last.
+export function locks({ number, rooms, doors, gadgets }) {
+  const named = (id) => { const r = rooms.find((q) => q.id === id); return `${id} (${r.name.toLowerCase()})`; };
+  const first = (type, more) => gadgets.find((g) => g.type === type && Object.entries(more).every(([k, v]) => g[k] === v));
+  return doors.map((d) => {
+    const { name } = rooms.find((q) => q.id === d.room);
+    if (d.id === "cell") return { id: d.id, step: "door", rank: 0, title: `${d.room} ${name}, where they start`, how: "A code of four digits, from the signs on its walls. The keypad needs power first, from the fuse panel in the room." };
+    if (d.id === "exit") return { id: d.id, step: "exit", rank: 2, title: number > 1 ? `The stairs down to floor ${number - 1}, in the lobby` : "The exit, in the lobby", how: `The exit card, in ${named(first("card", { color: "exit" }).room)}, and the exit alarm turned off, in ${named(first("alarm", {}).room)}.`, color: "exit" };
+    const how = d.lock === "card" ? `The ${d.color} keycard, in ${named(first("card", { color: d.color }).room)}.`
+      : d.lock === "fuse" ? `Power, from the fuse panel in ${named(first("panel", { door: d.id }).room)}.`
+        : `A code of three digits, from the signs in ${list(gadgets.filter((g) => g.type === "sign" && g.of === d.id).sort((a, b) => a.n - b.n).map((g) => named(g.room)))}.`;
+    return { id: d.id, step: d.id, rank: 1, title: `${d.room} ${name}`, how, color: d.color };
+  }).sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title));
+}
+export const lockList = (plan, done) => `<ol class="locks">${locks(plan).map((l) => `<li class="${done.includes(l.step) ? "done" : ""}"><i style="background:${CARDS[l.color] ?? "#a9c4e6"}"></i><div><b>${l.title}</b><p>${done.includes(l.step) ? "Open" : l.how}</p></div></li>`).join("")}</ol>`;
+
 // One guard's walk, in red pencil, with arrows the way they go.
-function round({ name, path, loop }) {
+function round({ name, path, loop }, crowd) {
   const legs = path.map((p, i) => [p, path[(i + 1) % path.length]]).slice(0, loop ? undefined : -1);
   const arrows = legs.flatMap(([[x0, z0], [x1, z1]]) => {
     const long = Math.hypot(x1 - x0, z1 - z0), turn = (Math.atan2(z1 - z0, x1 - x0) * 180) / Math.PI;
     const at = long > 9 ? [0.25, 0.75] : [0.5];
     return at.map((t) => `<path class="arrow" transform="translate(${f(x0 + (x1 - x0) * t)} ${f(z0 + (z1 - z0) * t)}) rotate(${f(turn)})" d="${loop ? "M-.25-.28L.25 0L-.25.28" : "M.1-.28L.6 0L.1.28M-.1-.28L-.6 0L-.1.28"}"/>`);
   });
-  const [x, z] = path[0];
+  // Its letter, a little further on if another stands there already.
+  const [a, b] = path, long = Math.hypot(b[0] - a[0], b[1] - a[1]), x = f(a[0] + ((b[0] - a[0]) / long) * crowd * 1.2), z = f(a[1] + ((b[1] - a[1]) / long) * crowd * 1.2);
   return `<g class="guard"><path class="walk" d="M${pts(path).replaceAll(" ", "L")}${loop ? "Z" : ""}"/>${arrows.join("")}<circle cx="${x}" cy="${z}" r=".52"/><text x="${x}" y="${z + 0.28}">${name}</text></g>`;
 }
 

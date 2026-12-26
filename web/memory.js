@@ -3,5 +3,7 @@ const read = (key) => { try { return JSON.parse(localStorage.getItem(key)); } ca
 const write = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* private browsing */ } };
 export const savedName = () => read("sneak-name") ?? "";
 export const saveName = (name) => write("sneak-name", name);
+export const savedOptions = () => read("sneak-options");
+export const saveOptions = (options) => write("sneak-options", options);
 export const savedGame = () => read("sneak-game");
 export const saveGame = (game) => write("sneak-game", game);

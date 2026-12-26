@@ -1,7 +1,8 @@
 {
   "name": "sneak",
-  "version": "0.1.1",
+  "version": "0.4.0",
   "private": true,
+  "license": "MIT",
   "description": "Co-op escape game: one player sneaks out in VR while the others guide them from blueprints on their phones.",
   "type": "module",
   "engines": {
@@ -10,8 +11,11 @@
   "scripts": {
     "start": "node server/server.js",
     "dev": "node --watch server/server.js",
-    "level": "node tools/make-level.mjs",
-    "test": "node --test \"{server,web}/**/*.test.js\""
+    "test": "node --test \"{server,web,relay}/**/*.test.js\"",
+    "build": "node relay/build.mjs",
+    "dev:relay": "wrangler dev --local --port 8799",
+    "test:relay": "node relay/test.mjs",
+    "deploy": "wrangler deploy"
   },
   "dependencies": {
     "@fontsource/barlow-semi-condensed": "5.3.1",
@@ -19,6 +23,7 @@
     "ws": "8.23.4"
   },
   "devDependencies": {
-    "jsdom": "31.3.0"
+    "jsdom": "31.3.0",
+    "wrangler": "4.177.0"
   }
 }

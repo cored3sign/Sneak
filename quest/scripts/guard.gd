@@ -2,6 +2,7 @@ class_name Guard
 extends Node3D
 ## An armed guard: walks a patrol, notices the player by sight and sound, goes to look,
 ## and shoots. The red shape on the floor shows where a standing player would be seen.
+## The model and its movements are Quaternius's SWAT (see models/LICENSES.md).
 
 signal noticed  # something caught this guard's eye or ear
 signal spotted  # the player is in the sights
@@ -18,8 +19,13 @@ const SUSPECT := 0.4  # of 1
 const AIM_SECONDS := 0.6
 const FAN := 14
 const FAN_EVERY := 0.12
+const GUN_BONE := "Wrist.R"
+const GUN_AT := Vector3(0.0, 0.0011, -0.0003)  # in the palm; the model is a hundred times smaller
+const GUN_TURN := Basis(Vector3(0, 0, 1), Vector3(-1, 0, 0), Vector3(0, -1, 0))  # the barrel runs along the fingers
 
 var level: Level
+var keen := 1.0  # how fast it notices things
+var shows_view := true  # the red light on the floor
 var mode := Mode.PATROL
 var awareness := 0.0  # 0 to 1
 var facing := 0.0  # radians around y; 0 looks north (-z)
@@ -42,18 +48,17 @@ var _moving := 0.0
 var _fan_t := 0.0
 
 var _body := Node3D.new()
-var _head: Node3D
-var _legs: Array[Node3D] = []
-var _knees: Array[Node3D] = []
-var _arms := Node3D.new()
+var _moves: AnimationPlayer
+var _playing := ""
+var _paints: Array[ShaderMaterial] = []
+var _glow_now := Vector3.ONE * 0.6
+var _fired_t := 9.0
 var _fan := MeshInstance3D.new()
 var _fan_mesh := ImmediateMesh.new()
 var _boots := AudioStreamPlayer3D.new()
 var _voice := AudioStreamPlayer3D.new()
 
-static var _red: ShaderMaterial
-static var _black: ShaderMaterial
-static var _glow: StandardMaterial3D
+static var _floor_red: StandardMaterial3D
 
 
 func setup(from: Level, plan: Dictionary) -> Guard:
@@ -77,7 +82,10 @@ func reset() -> void:
 	awareness = 0.0
 	last_seen = Vector3.INF
 	_step = 1
-	_next = (_start + 1) % _path.size()
+	_next = _start + 1
+	if _next == _path.size():  # from the far end, back the way it comes
+		_next = 0 if _loop else _start - 1
+		_step = 1 if _loop else -1
 	_left = 0.0
 	_way.clear()
 	position = _lift(_path[_start])
@@ -122,7 +130,7 @@ func sight_of(head: Vector3, crouched: bool) -> float:
 		seen += 0.55
 	if level.sees(eye(), Vector3(head.x, maxf(head.y - 0.45, 0.2), head.z)):
 		seen += 0.45
-	return seen * weight * lerpf(2.8, 0.4, d / REACH) * (0.75 if crouched else 1.0)
+	return keen * seen * weight * lerpf(2.8, 0.4, d / REACH) * (0.75 if crouched else 1.0)
 
 
 ## A noise that carries `radius` metres; half as far through walls.
@@ -176,6 +184,7 @@ func update(delta: float, head: Vector3, crouched: bool, hunting: bool) -> void:
 			if _aimed > AIM_SECONDS:
 				if hunting and level.sees(eye(), head):
 					_play(_voice, "shot")
+					_fired_t = 0.0
 					fired.emit()
 				awareness = 0.7
 				_search()
@@ -268,7 +277,10 @@ func _go(to: Vector2, speed: float, delta: float) -> bool:
 
 
 func _turn(want: float, delta: float) -> void:
-	facing = rotate_toward(facing, want, 3.4 * delta)
+	var d := angle_difference(facing, want)
+	if d < 0.05 - PI:  # about-turns always go the same way, as verify.js expects
+		d += TAU
+	facing += clampf(d, -3.4 * delta, 3.4 * delta)
 
 
 func _play(player: AudioStreamPlayer3D, which: String) -> void:
@@ -280,26 +292,42 @@ func _play(player: AudioStreamPlayer3D, which: String) -> void:
 
 func _animate(delta: float) -> void:
 	_body.rotation.y = facing
+	_fired_t += delta
 	var before := _stride
 	_stride += _moving * delta * 3.6
-	var swing := sin(_stride) * 0.5 * (1.0 if _moving > 0.0 else 0.0)
-	for i in 2:
-		var s := swing if i == 0 else -swing
-		_legs[i].rotation.x = lerpf(_legs[i].rotation.x, s, minf(delta * 12.0, 1.0))
-		_knees[i].rotation.x = lerpf(_knees[i].rotation.x, -maxf(-cos(_stride + (0.0 if i == 0 else PI)), 0.0) * 0.8 * signf(_moving), minf(delta * 12.0, 1.0))
-	_body.position.y = absf(cos(_stride)) * 0.025 if _moving > 0.0 else 0.0
 	if _moving > 0.0 and floori(before / PI + 0.5) != floori(_stride / PI + 0.5):
 		_boots.pitch_scale = randf_range(0.9, 1.08)
 		_play(_boots, "boot")
-	var raised := 0.0 if mode == Mode.AIM else 0.35 if mode in [Mode.LOOK, Mode.SEARCH] else 0.75
-	_arms.rotation.x = lerpf(_arms.rotation.x, -raised, minf(delta * 9.0, 1.0))
-	_head.rotation.y = sin(_stride * 0.35) * 0.25 if mode == Mode.PATROL else 0.0
+	if _fired_t < 0.5:
+		_move("Idle_Gun_Shoot", 1.0)
+	elif mode == Mode.AIM:
+		_move("Idle_Gun_Pointing", 1.0)
+	elif _moving > 0.0:
+		_move("Walk", _moving * 0.95)
+	elif mode in [Mode.LOOK, Mode.SEARCH]:
+		_move("Idle_Gun_Pointing" if awareness > 0.7 else "Idle_Gun", 0.8)
+	else:
+		_move("Idle_Gun", 0.8)
+
+
+func _move(which: String, speed: float) -> void:
+	_moves.speed_scale = speed
+	if which != _playing:
+		_playing = which
+		_moves.play("CharacterArmature|" + which, 0.22)
+
+
+## How bright it is where the guard stands.
+func light(glow: Vector3, delta := 1.0) -> void:
+	_glow_now = _glow_now.lerp(glow, minf(delta * 6.0, 1.0))
+	for m in _paints:
+		m.set_shader_parameter("glow", _glow_now)
 
 
 ## Where this guard sees a standing person, cut off by walls.
 func _draw_fan(head: Vector3) -> void:
 	_fan_mesh.clear_surfaces()
-	_fan.visible = position.distance_to(head) < 16.0
+	_fan.visible = shows_view and position.distance_to(head) < 16.0
 	if not _fan.visible:
 		return
 	var walls := level.walls_near(position, REACH)
@@ -322,53 +350,34 @@ func _draw_fan(head: Vector3) -> void:
 	_fan_mesh.surface_end()
 
 
-## A person of cut stone: a stack of rough prisms, with joints at hips and knees.
 func _build() -> void:
-	if _red == null:
-		_red = ShaderMaterial.new()
-		_red.shader = preload("res://shaders/crystal.gdshader")
-		_black = _red.duplicate()
-		_black.set_shader_parameter("dark", Color(0.02, 0.02, 0.02))
-		_black.set_shader_parameter("light", Color(0.2, 0.2, 0.21))
-		_black.set_shader_parameter("shine", Color(0.6, 0.6, 0.62))
-		_glow = StandardMaterial3D.new()
-		_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		_glow.vertex_color_use_as_albedo = true
-		_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_glow.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if _floor_red == null:
+		_floor_red = StandardMaterial3D.new()
+		_floor_red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_floor_red.vertex_color_use_as_albedo = true
+		_floor_red.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		_floor_red.cull_mode = BaseMaterial3D.CULL_DISABLED
 	add_child(_body)
-	# Rings from bottom to top: [height, half width, half depth, forward]
-	_part(_body, [[0.9, 0.15, 0.10, 0], [1.02, 0.165, 0.115, 0], [1.2, 0.17, 0.12, -0.01], [1.4, 0.225, 0.135, -0.01], [1.5, 0.19, 0.10, 0], [1.55, 0.07, 0.07, 0]], 7, 1)
-	_head = Node3D.new()
-	_head.position.y = 1.55
-	_body.add_child(_head)
-	_part(_head, [[-0.03, 0.055, 0.06, 0], [0.05, 0.075, 0.09, -0.02], [0.14, 0.092, 0.108, -0.01], [0.23, 0.08, 0.095, 0], [0.28, 0.035, 0.045, 0.005]], 6, 2)
-	for s: float in [-1.0, 1.0]:
-		var hip := Node3D.new()
-		hip.position = Vector3(s * 0.095, 0.92, 0)
-		_body.add_child(hip)
-		_part(hip, [[-0.44, 0.055, 0.062, 0], [-0.2, 0.078, 0.088, 0], [0.03, 0.086, 0.095, 0]], 5, 3)
-		var knee := Node3D.new()
-		knee.position.y = -0.44
-		hip.add_child(knee)
-		_part(knee, [[-0.48, 0.05, 0.13, -0.05], [-0.4, 0.045, 0.06, 0], [-0.2, 0.062, 0.07, 0.015], [0.02, 0.054, 0.06, 0]], 5, 4)
-		_legs.append(hip)
-		_knees.append(knee)
-	# Both arms hold the gun, and move as one.
-	_arms.position = Vector3(0, 1.42, 0)
-	_body.add_child(_arms)
-	for s: float in [-1.0, 1.0]:
-		var shoulder := Vector3(s * 0.235, 0, 0)
-		var elbow := Vector3(s * 0.25, -0.17, -0.17)
-		var wrist := Vector3(s * 0.035 + 0.03, -0.03, -0.40 if s > 0 else -0.5)
-		_limb(_arms, shoulder, elbow, 0.062, 0.046)
-		_limb(_arms, elbow, wrist, 0.05, 0.032)
-	for b: Array in [[Vector3(0.05, 0.02, -0.42), Vector3(0.045, 0.075, 0.42)], [Vector3(0.05, 0.03, -0.72), Vector3(0.022, 0.022, 0.22)], [Vector3(0.05, -0.06, -0.36), Vector3(0.032, 0.12, 0.05)], [Vector3(0.05, -0.06, -0.52), Vector3(0.03, 0.14, 0.05)]]:
-		var mesh := BoxMesh.new()
-		mesh.size = b[1]
-		_put(_arms, mesh, _black).position = b[0]
+	var model: Node3D = preload("res://models/guard.glb").instantiate()
+	model.rotation.y = PI  # it looks south
+	_body.add_child(model)
+	_moves = model.find_child("AnimationPlayer")
+	for which in ["Walk", "Idle_Gun", "Idle_Gun_Pointing"]:
+		_moves.get_animation("CharacterArmature|" + which).loop_mode = Animation.LOOP_LINEAR
+	var colors := {
+		"Swat": Shapes.paint(Color(0.24, 0.27, 0.32), 0.05), "Swat_Black": Shapes.paint(Color(0.09, 0.095, 0.105), 0.12),
+		"Skin": Shapes.paint(Color(0.72, 0.55, 0.44), 0.06), "Visor": Shapes.paint(Color(0.85, 0.07, 0.04), 0.4, 0.75),
+	}
+	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D"):
+		for i in part.mesh.get_surface_count():
+			part.set_surface_override_material(i, colors[part.mesh.surface_get_material(i).resource_name])
+	for c: String in colors:
+		_paints.append(colors[c])
+	_arm(model.find_children("*", "Skeleton3D")[0], colors["Swat_Black"])
+	_move("Idle_Gun", 1.0)
+	_moves.seek(randf() * 1.5)
 	_fan.mesh = _fan_mesh
-	_fan.material_override = _glow
+	_fan.material_override = _floor_red
 	_fan.position.y = 0.015
 	_fan.custom_aabb = AABB(Vector3(-REACH, -0.1, -REACH), Vector3(REACH * 2, 0.2, REACH * 2))
 	add_child(_fan)
@@ -380,16 +389,17 @@ func _build() -> void:
 		add_child(player)
 
 
-func _put(parent: Node3D, mesh: Mesh, material: Material) -> MeshInstance3D:
-	var node := MeshInstance3D.new()
-	node.mesh = mesh
-	node.material_override = material
-	parent.add_child(node)
-	return node
-
-
-func _part(parent: Node3D, rings: Array, sides: int, salt: int) -> void:
-	_put(parent, stack(rings, sides, salt), _red)
+## A pistol in the right hand.
+func _arm(skeleton: Skeleton3D, black: Material) -> void:
+	var hold := BoneAttachment3D.new()
+	hold.bone_name = GUN_BONE
+	skeleton.add_child(hold)
+	var gun := Node3D.new()
+	hold.add_child(gun)
+	gun.transform = Transform3D(GUN_TURN.scaled(Vector3.ONE * 0.01), GUN_AT)
+	Shapes.block(gun, Vector3(0.028, 0.035, 0.2), black, Vector3(0, 0.05, -0.07), 0.004)
+	Shapes.block(gun, Vector3(0.024, 0.02, 0.17), black, Vector3(0, 0.026, -0.055))
+	Shapes.block(gun, Vector3(0.026, 0.1, 0.042), black, Vector3(0, -0.015, 0.015))
 
 
 ## Joins rings into a solid with uneven corners. The unevenness is the same every time.
@@ -419,8 +429,3 @@ static func stack(rings: Array, sides: int, salt: int) -> ArrayMesh:
 			for p: Vector3 in t:
 				st.add_vertex(p)
 	return st.commit()
-
-
-func _limb(parent: Node3D, from: Vector3, to: Vector3, r0: float, r1: float) -> void:
-	var node := _put(parent, stack([[0.0, r0, r0, 0], [from.distance_to(to) * 0.5, r0 * 0.95, r0, 0], [from.distance_to(to), r1, r1, 0]], 5, int(from.x * 100) + 7), _red)
-	node.transform = Transform3D(Basis(Quaternion(Vector3.UP, (to - from).normalized())), from)

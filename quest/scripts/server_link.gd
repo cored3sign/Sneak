@@ -1,20 +1,19 @@
 class_name ServerLink
 extends Node
-## One connection to the server. After a drop it reconnects by itself. The same as in
-## WhiteSpace, without the drawing.
+## One connection to the server. After a drop it reconnects by itself.
 
 signal received(message: Dictionary)
 signal admitted(id: String, resume: String)  # let in: connect again with enter()
 signal refused(why: String, reason: String)
 signal lost  # dropped; it tries again by itself
 
-const PROTOCOL := 1  # see server/keys.js
+const PROTOCOL := 4  # see server/keys.js
 const PING := "{\"t\":\"ping\"}"
 const REPLACED := 4001
 const REFUSED := 4000  # the server explained why; don't retry
 const RETRY_MOST := 8.0
 const ASK_AFTER := 10.0  # seconds of silence before asking if the server is still there
-const PATIENCE := 6.0
+const PATIENCE := 8.0
 
 var active := false
 
@@ -30,7 +29,7 @@ var _quiet := 0.0
 var _asked := false
 
 
-## base is like "ws://192.168.1.20:8797". `game` is a code, or an id with its key.
+## base is like "ws://192.168.1.20:8797" or "wss://example.com". `game` is a code, or an id with its key.
 func enter(base: String, game: String, resume := "") -> void:
 	leave()
 	_base = base
@@ -62,6 +61,11 @@ func is_open() -> bool:
 	return active and _socket and _socket.get_ready_state() == WebSocketPeer.STATE_OPEN
 
 
+## Where the present mission's rooms are, and the key that opens them.
+func rooms_address() -> String: return "%s/building/%s" % [_base.replace("wss://", "https://").replace("ws://", "http://"), _game]
+func rooms_key() -> String: return _resume
+
+
 func send(message: Dictionary) -> void:
 	if is_open():
 		_socket.send_text(JSON.stringify(message))
@@ -72,7 +76,7 @@ func _open() -> void:
 	_quiet = 0.0
 	_asked = false
 	_socket = WebSocketPeer.new()
-	_socket.inbound_buffer_size = 256 * 1024
+	_socket.inbound_buffer_size = 1024 * 1024
 	var query := "role=nearby" if _looking else "role=quest&game=%s&resume=%s" % [_game, _resume]
 	if _socket.connect_to_url("%s/ws?v=%d&%s" % [_base, PROTOCOL, query]) != OK:
 		_try_later()
@@ -125,7 +129,7 @@ func _on_closed(code: int, reason: String) -> void:
 	elif _looking or _joined:
 		_try_later()
 	else:
-		_refuse("unreachable", "Couldn’t reach the server. Is it still running?")
+		_refuse("unreachable", "Couldn’t reach the server. Try again in a moment.")
 
 
 func _receive(message: Variant) -> void:

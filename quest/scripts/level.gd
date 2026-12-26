@@ -1,32 +1,47 @@
 class_name Level
 extends RefCounted
 ## The building as facts: what blocks walking, what blocks sight, and how to get
-## somewhere. Read from level.json, which tools/make-level.mjs writes.
+## somewhere. It comes from the server with every mission (see server/building/floor.js).
 
 const CELL := 0.25  # metres, for finding ways
 const GUARD_ROOM := 0.3  # a guard's radius
+const PATCH := 2.0  # metres; boxes are looked up by the patch of floor they stand on
 const CLIMB := 1.5  # things starting above this don't block walking
 
-var data: Dictionary
-var size: Vector2
-var height: float
+var data := {}
+var size := Vector2.ZERO
+var height := 2.8
+var number := 1  # of the floor
+var stairs: Array[Stairs] = []
 
 var _solid: Array[Rect2] = []
 var _opaque: Array[AABB] = []
 var _walls: Array[AABB] = []  # tall enough to stop a standing guard's view
-var _doors := {}  # name -> { rect, box }, only while closed
+var _doors := {}  # id -> { rect, box }, only while closed
 var _grid := AStarGrid2D.new()
+var _solid_at := {}  # patch -> which of _solid
+var _opaque_at := {}
 
 
-func _init() -> void:
-	data = JSON.parse_string(FileAccess.get_file_as_string("res://level.json"))
+func _init(from := {}) -> void:
+	if from.is_empty():
+		return
+	data = from
 	size = Vector2(data.size[0], data.size[1])
 	height = data.height
+	number = int(data.get("number", 1))
+	var wells: Dictionary = data.get("stairs", {})
+	if wells.has("down"):
+		stairs.append(Stairs.new("exit", wells.down))
+	if wells.has("up"):
+		stairs.append(Stairs.new("entry", wells.up))
 	for b: Dictionary in data.boxes:
 		var box := to_box(b.b)
 		if b.get("solid", false) and box.position.y < CLIMB:
+			_file(_solid_at, _flat(box).grow(0.6), _solid.size())
 			_solid.append(_flat(box))
 		if b.get("solid", false) or b.k in ["lintel", "panel"]:
+			_file(_opaque_at, _flat(box), _opaque.size())
 			_opaque.append(box)
 			if box.end.y > 1.6:
 				_walls.append(box)
@@ -36,6 +51,30 @@ func _init() -> void:
 	_grid.update()
 	for r in _solid:
 		_block(r, true)
+
+
+static func _patches(r: Rect2) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var from := Vector2i((r.position / PATCH).floor())
+	var to := Vector2i((r.end / PATCH).floor())
+	for i in range(from.x, to.x + 1):
+		for j in range(from.y, to.y + 1):
+			out.append(Vector2i(i, j))
+	return out
+
+
+static func _file(into: Dictionary, r: Rect2, which: int) -> void:
+	for c in _patches(r):
+		if not into.has(c):
+			into[c] = PackedInt32Array()
+		into[c].append(which)
+
+
+func door(id: String) -> Dictionary:
+	for d: Dictionary in data.get("doors", []):
+		if d.get("id", "") == id:
+			return d
+	return {}
 
 
 static func to_box(b: Array) -> AABB:
@@ -51,12 +90,24 @@ static func _flat(box: AABB) -> Rect2:
 	return Rect2(box.position.x, box.position.z, box.size.x, box.size.z)
 
 
+func is_open(which: String) -> bool:
+	return not _doors.has(which)
+
+
+## The stairs behind a door, or null.
+func stairs_at(which: String) -> Stairs:
+	for s in stairs:
+		if s.door == which:
+			return s
+	return null
+
+
 func set_door(which: String, closed: bool) -> void:
 	if closed == _doors.has(which):
 		return
 	if closed:
-		var spot: Dictionary = data.spots[which]
-		var box := AABB(Vector3(spot.at[0] - spot.w / 2.0, 0, spot.at[2] - 0.05), Vector3(spot.w, data.doorHeight, 0.1))
+		var d := door(which)
+		var box := AABB(Vector3(d.x - d.w / 2.0, 0, d.z - 0.05), Vector3(d.w, data.doorHeight, 0.1))
 		_doors[which] = {"rect": _flat(box), "box": box}
 		_block(_doors[which].rect, true)
 	else:
@@ -79,8 +130,8 @@ func _block(r: Rect2, on: bool) -> void:
 func slide(p: Vector2, radius: float) -> Vector2:
 	for again in 3:
 		var moved := false
-		for r in _solid:
-			var q := _push(p, r, radius)
+		for i: int in _solid_at.get(Vector2i((p / PATCH).floor()), PackedInt32Array()):
+			var q := _push(p, _solid[i], radius)
 			moved = moved or q != p
 			p = q
 		for d: Dictionary in _doors.values():
@@ -124,9 +175,11 @@ func clear_way(a: Vector2, b: Vector2) -> bool:
 
 
 func sees(from: Vector3, to: Vector3) -> bool:
-	for box in _opaque:
-		if box.intersects_segment(from, to):
-			return false
+	var area := Rect2(from.x, from.z, 0, 0).expand(Vector2(to.x, to.z))
+	for c in _patches(area):
+		for i: int in _opaque_at.get(c, PackedInt32Array()):
+			if _opaque[i].intersects_segment(from, to):
+				return false
 	for d: Dictionary in _doors.values():
 		if d.box.intersects_segment(from, to):
 			return false
@@ -214,7 +267,7 @@ func _open_cell(p: Vector2) -> Vector2i:
 
 ## The number of the room at a spot, or "" in a corridor.
 func room_at(p: Vector2) -> String:
-	for r: Dictionary in data.rooms:
+	for r: Dictionary in data.get("rooms", []):
 		if Rect2(r.r[0], r.r[1], r.r[2], r.r[3]).has_point(p):
 			return r.id
 	return ""

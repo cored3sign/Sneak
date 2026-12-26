@@ -2,23 +2,88 @@
 
 One player in a Meta Quest is locked in an office full of armed guards. Everyone else in the room has the blueprints on their phones. Talk them out.
 
-**Status:** prototype, one level. Built for Quest 2 and 3 on home Wi-Fi.
+**Status:** prototype, for Quest 2 and 3. Phones, tablets and computers all work for the blueprints; they only need a browser.
 
-## Play
+You run your own copy. There are three parts to set up, once:
 
-You need [Node](https://nodejs.org) 22.19 or later on a computer on the same Wi-Fi as the headset and the phones.
+1. [The headset app](#1-the-headset-app)
+2. A server: [on the internet](#2a-a-server-on-the-internet), to play anywhere, or [on your computer](#2b-a-server-on-your-computer), to play at home. You can have both.
+3. [A game](#3-play)
+
+## 1. The headset app
+
+Your Quest needs [developer mode](https://developers.meta.com/horizon/documentation/native/android/mobile-device-setup/), and your computer needs `adb`, which comes with the [Android platform tools](https://developer.android.com/tools/releases/platform-tools).
+
+[Build the app](#build-the-headset-app), connect the headset with USB, and install it:
+
+```sh
+adb install -r build/Sneak.apk
+```
+
+It appears in the headset under **Library → Unknown Sources**.
+
+## 2a. A server on the internet
+
+With this, nobody needs a computer or the same Wi-Fi while playing. A phone's hotspot is enough. It runs on your own [Cloudflare](https://dash.cloudflare.com/sign-up) account, and the free plan will do.
+
+You need [Node](https://nodejs.org) 22.19 or later. In this folder:
+
+```sh
+npm install
+npx wrangler login       # opens a browser to sign in to Cloudflare
+npm run deploy           # prints your server's address
+```
+
+The first deploy makes 90 buildings, which takes several minutes, and uploads about 270 MB. If it's your first Cloudflare project, it also asks you to choose a `workers.dev` name.
+
+The address looks like `sneak.example.workers.dev`. Tell the headset once: open Sneak, choose **Set the server's address**, type it and choose **Save**.
+
+Anyone who knows the address can create games on your server. The free plan has a daily allowance; if it runs out, games stop until midnight UTC, and nothing is charged.
+
+To remove the server, run `npx wrangler delete`.
+
+## 2b. A server on your computer
+
+The headset, the phones and the computer have to be on the same Wi-Fi. You need [Node](https://nodejs.org) 22.19 or later. In this folder:
 
 ```sh
 npm install --omit=dev
-npm start        # prints the address, such as http://192.168.1.20:8797/
-adb install -r build/Sneak.apk      # once, with the headset on USB
+npm start                # prints the address, such as http://192.168.1.20:8797/
 ```
 
-1. On a phone, open the address and choose **Create a game**. Friends scan the QR code.
-2. In the headset, open Sneak from **Library → Unknown Sources** and choose the game. If both screens show the same number, tap **Let them in** on the phone.
-3. On the phone, tap **Start the game**.
+The headset finds it by itself. If the router prevents that, connect USB and run `adb reverse tcp:8797 tcp:8797`.
 
-If the router keeps the headset from finding the computer, connect USB and run `adb reverse tcp:8797 tcp:8797`.
+## 3. Play
+
+1. On a phone, tablet or computer, open the server's address and choose **Create a game**. Friends scan the QR code.
+2. In the headset, open Sneak and choose the game. If both screens show the same number, tap **Let them in** on the phone.
+3. On the phone, change the **Game options** if you like, and tap **Start the game**.
+
+If the headset doesn't list the game, choose **Type a code instead**. That can happen on a hotspot, where a phone and the headset don't always share an internet address. On an iPhone, leave Wi-Fi on while you share the hotspot, because the headset connects over it. Starting a game downloads up to 5 MB to the headset.
+
+### Game options
+
+| Option | Choices |
+|---|---|
+| Floors | 1, 2 or **3** |
+| Guards on each floor | 0 to 4. Usually **1**, **2** and **3**, from the top floor down |
+| How quickly guards notice | Calm, **Normal** or Sharp |
+| Chances on each floor | 1, **3**, 5 or no limit |
+| Time limit | **None**, or 10, 20, 30 or 45 minutes |
+| Guards' rounds on the blueprint | **Shown**, or hidden |
+| Red light where guards look | **On** or off |
+
+The usual game is in bold. Your browser remembers what you chose, and you can change it before every game. For a first try, take one floor with one calm guard.
+
+### The rules
+
+You start locked in a room on the top floor. Every floor's exit leads to a stairwell down; the next one is on the opposite side, because the stairs are blocked further down. Leave floor 1 and you've won.
+
+Guards see what's on the red shape on the floor. Crouch behind the cubicle walls. Being shot takes you back to where that floor starts, and costs a chance. Each new floor gives new chances.
+
+The server makes up the rooms, doors, patrols and puzzles of every building, and checks that it can be won unseen before anyone plays it. On your computer every game gets a new building. The internet server picks one made beforehand, 30 of each size, and deals new codes, wires and breakers each time.
+
+### Controls
 
 | Control | What it does |
 |---|---|
@@ -26,20 +91,38 @@ If the router keeps the headset from finding the computer, connect USB and run `
 | Right stick forward, then let go | Jump up to 4 metres, but not through walls |
 | Right stick sideways | Turn |
 | A or X | Crouch and stand up. Really crouching works too |
-| Fingertip, or point and trigger | Use something |
+| Lift your index finger off the trigger | Point: flip breakers and press keys with your fingertip |
+| Trigger | Pinch with thumb and index finger: tear out wires, pick up keycards |
+| Grip | Close the other three fingers: take hold of the main switch and pull it down |
+| Point from up to 2 metres and pull the trigger | Use something without touching it |
 
-Guards see what's on the red shape on the floor. Crouch behind the cubicle walls. Three shots and it's over. Every game has new codes, wires and keycard room.
+Keycards hang on your left sleeve. Hold one to a reader, or bring your sleeve to it. The controllers sense the thumb and the index finger one by one, but the other three only together.
+
+## Build the headset app
+
+You need [Godot 4.3](https://godotengine.org/download/archive/4.3-stable/) with its Android export templates, JDK 17 and the Android SDK, set up as in [Godot's guide](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_for_android.html).
+
+1. Run `tools/fetch-openxr-vendors.sh`.
+2. Open the `quest` folder in Godot, and choose **Project → Install Android Build Template**.
+3. Build:
+
+```sh
+mkdir -p build
+cd quest && godot --headless --xr-mode off --export-debug "Quest" ../build/Sneak.apk
+```
+
+To save people typing your server's address, put it in `quest/server.txt` before building. Git ignores that file, but the address can be read from the app, so leave it out of an app you publish.
 
 ## Work on it
 
 ```sh
-npm test                                   # server, papers, phone page
+npm install
+npm test                                   # server, buildings, papers, phone pages
+npm run test:relay                         # the internet server, on this computer; no account needed
 GODOT=/path/to/godot tools/test-quest.sh   # the headset app, without a headset
-npm run level                              # after changing tools/make-level.mjs
+SNEAK_SEED=7 npm start                     # the same building every time
 ```
 
-To build the app you need Godot 4.3 with its Android templates, JDK 17 and the Android SDK, as for WhiteSpace. Run `tools/fetch-openxr-vendors.sh`, install the Android build template from Godot's Project menu, then:
+## License
 
-```sh
-cd quest && godot --headless --xr-mode off --export-debug "Quest" ../build/Sneak.apk
-```
+[MIT](LICENSE). The models of the hands and the guards are other people's work, under [their own licenses](quest/models/LICENSES.md).

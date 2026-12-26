@@ -9,3 +9,9 @@ quest/addons/godotopenxrvendors/
 *.keystore
 *.jks
 export_credentials.cfg
+
+# The internet server: built files, and its address for this app
+relay/public/
+.wrangler/
+.dev.vars
+quest/server.txt

@@ -1,4 +1,4 @@
-// Keys, limits and names, as in WhiteSpace. Each game has separate keys, so knowing one
+// Keys, limits and names. Each game has separate keys, so knowing one
 // doesn't grant another role:
 //   code       6 digits, typed on the headset
 //   gameId     long random id in the phones' QR link; the papers only
@@ -9,10 +9,12 @@ export const LIMITS = {
   maxPhones: 16, maxFrameBytes: 16 * 1024, maxKnocks: 4, refusedMs: 30_000,
   idleMs: 2 * 60 * 60 * 1000, maxGames: 200,
 };
-export const PROTOCOL = 1; // also in quest/scripts/server_link.gd
+export const PROTOCOL = 4; // also in quest/scripts/server_link.gd
 export const PING = '{"t":"ping"}';
 export const PONG = '{"t":"pong"}';
 export const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
+export const CODE_RE = /^\d{6}$/;
+export const CREATES = { max: 20, windowMs: 10 * 60_000, lockMs: 10 * 60_000 }; // on the internet server
 export const CODE_GUESSES = { max: 5, windowMs: 60_000, lockMs: 5 * 60_000 };
 
 // An unbiased random integer from 0 to max - 1.
@@ -30,7 +32,7 @@ export function makeCode(isTaken) {
   }
 }
 
-export const makeToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url");
+export const makeToken = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
 export const isLocked = (rec, now = Date.now()) => !!rec && now < rec.until;
 

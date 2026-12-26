@@ -1,5 +1,5 @@
 // Sneak's server, for playing on home Wi-Fi: the phones' pages, a WebSocket for everyone,
-// and a UDP responder so the headset can find this computer. Follows WhiteSpace's server.
+// and a UDP responder so the headset can find this computer.
 //
 //   HTTP + WebSocket : PORT (default 8797)
 //   UDP discovery    : DISCOVERY_PORT (default 8798)
@@ -12,6 +12,9 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import QRCode from "qrcode";
 import { Game } from "./game.js";
+import { Floors } from "./floors.js";
+import { dealBuilding, planOf, withGuards } from "./mission.js";
+import { cleanOptions } from "../web/options.js";
 import {
   LIMITS, PING, PONG, PROTOCOL, TOKEN_RE, CODE_GUESSES, makeCode, makeToken, secureInt, countEvent, isLocked, cleanName,
 } from "./keys.js";
@@ -86,7 +89,14 @@ async function answer(req, res) {
   if (p === "/api/hello") return json(res, 200, { app: "sneak", v: PROTOCOL });
   if (p === "/") return sendFile(res, WEB, "home.html");
   if (p.startsWith("/g/") && TOKEN_RE.test(p.slice(3))) return sendFile(res, WEB, "play.html");
-  if (p === "/level.json") return sendFile(res, path.join(ROOT, "quest"), "level.json");
+  if (p === "/sample.json") return json(res, 200, planOf(withGuards(await floors.sample(), 1))); // for the picture on the first page
+  if (p.startsWith("/building/")) {
+    // The rooms themselves, for the headset only: its key is in a header.
+    const entry = byId.get(p.slice("/building/".length));
+    if (!entry?.mesh || req.headers["x-key"] !== entry.resumeKey) return notFound(res);
+    res.writeHead(200, { "content-type": "application/octet-stream", "content-encoding": "gzip", "content-length": entry.mesh.length, "cache-control": "no-store" });
+    return res.end(entry.mesh);
+  }
   if (p.startsWith("/fonts/")) return sendFile(res, FONTS, p.slice("/fonts/".length));
   if (p.startsWith("/static/")) return sendFile(res, WEB, p.slice("/static/".length));
   notFound(res);
@@ -100,6 +110,7 @@ function sameOrigin(origin) {
 
 // ---------------------------------------------------------------- games
 
+const floors = new Floors(process.env.SNEAK_SEED ? Number(process.env.SNEAK_SEED) : null);
 const games = new Map(); // code -> entry
 const byId = new Map(); // gameId -> entry
 const failures = new Map(); // address -> wrong headset codes
@@ -109,9 +120,20 @@ const hostsOf = (entry) => [...entry.phones].filter((p) => p.host);
 
 function tellPhones(entry, msg) { for (const p of entry.phones) send(p, msg); }
 
-function shareGame(entry) {
-  send(entry.quest, { t: "game", game: entry.game.view(true) });
-  tellPhones(entry, { t: "game", game: entry.game.view(false) });
+function shareGame(entry, whole = false) {
+  send(entry.quest, { t: "game", game: entry.game.view(true, whole) });
+  tellPhones(entry, { t: "game", game: entry.game.view(false, whole) });
+}
+
+async function startGame(entry, wanted) {
+  if (!entry.quest || entry.starting || entry.game.state === "playing") return;
+  entry.starting = true;
+  const options = cleanOptions(wanted);
+  const { building, mesh } = await floors.take(options.floors);
+  entry.starting = false;
+  if (!entry.quest || !entry.game.start(dealBuilding(building, options), Date.now(), options)) return;
+  entry.mesh = mesh;
+  shareGame(entry, true);
 }
 
 function sharePeople(entry) {
@@ -230,7 +252,7 @@ function fromPhone(entry, ws, m) {
     const knock = entry.knocks.get(m.id);
     if (knock) endKnock(knock, m.ok === true);
   } else if (m.t === "start") {
-    if (entry.quest && entry.game.start()) shareGame(entry);
+    startGame(entry, m.options).catch(console.error);
   }
 }
 

@@ -7,18 +7,27 @@ signal join(code: String)
 signal knock(id: String)
 signal gave_up  # stopped waiting to be let in
 signal leaving
+signal server_typed(address: String)
+signal server_dropped  # back to the built-in one, or none
 
 const CODE_LENGTH := 6
 const MOST_GAMES := 4
+const LETTERS := ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm."]
+const LONGEST_ADDRESS := 80
+const SERVER_PAGE := "Your server on the internet"
 const INK := Color(0.04, 0.04, 0.04)
 
 var typed := ""
+var address := ""  # of a server, being typed
 
 var _pages := {}
 var _games: Array[RayButton] = []
 var _listed := []
 var _keys := {}
 var _links := {}
+var _letters := {}
+var _address: Label3D
+var _server_note: Label3D
 var _empty: Label3D
 var _note: Label3D
 var _number: Label3D
@@ -33,7 +42,7 @@ func _ready() -> void:
 	height = -0.12
 	loose = 0.45
 	add_child(RayButton.backing(Vector2(0.62, 0.62), Vector2(0, 0.0)))
-	for page in ["games", "code", "wait", "ready"]:
+	for page in ["games", "code", "server", "wait", "ready"]:
 		_pages[page] = Node3D.new()
 		add_child(_pages[page])
 
@@ -44,8 +53,11 @@ func _ready() -> void:
 		b.set_strong(true)
 		_games.append(b)
 	_empty = _text(_pages.games, "", Vector2(0, 0.0), 44, 0.0005)
-	_links.code = _button(_pages.games, "Type a code instead", "code", Vector2(0, -0.19), 0.5, _on_link)
-	_note = _text(_pages.games, "", Vector2(0, -0.255), 34, 0.0005)
+	_empty.width = 1080
+	_empty.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_links.code = _button(_pages.games, "Type a code instead", "code", Vector2(0, -0.17), 0.5, _on_link)
+	_links.server = _button(_pages.games, "Set the server’s address", "server", Vector2(0, -0.232), 0.5, _on_link)
+	_note = _text(_pages.games, "", Vector2(0, -0.285), 34, 0.0005)
 
 	_text(_pages.code, "Game code", Vector2(0, 0.25), 48, 0.0005)
 	_code = _text(_pages.code, "", Vector2(0, 0.185), 110, 0.0006)
@@ -53,6 +65,17 @@ func _ready() -> void:
 	for i in keys.size():
 		_keys[keys[i]] = _button(_pages.code, keys[i], keys[i], Vector2((i % 3 - 1) * 0.115, 0.105 - (i / 3) * 0.07), 0.105, _on_key)
 	_links.games = _button(_pages.code, "Back", "games", Vector2(0, -0.22), 0.335, _on_link)
+
+	_server_note = _text(_pages.server, SERVER_PAGE, Vector2(0, 0.25), 48, 0.0005)
+	_address = _text(_pages.server, "", Vector2(0, 0.18), 60, 0.0005)
+	for row in LETTERS.size():
+		for i in LETTERS[row].length():
+			var c: String = LETTERS[row][i]
+			_letters[c] = _button(_pages.server, c, c, Vector2((i - 4.5) * 0.059, 0.105 - row * 0.062), 0.054, _on_letter)
+	_letters["Delete"] = _button(_pages.server, "Delete", "Delete", Vector2(-0.15, -0.155), 0.28, _on_letter)
+	_letters["Save"] = _button(_pages.server, "Save", "Save", Vector2(0.15, -0.155), 0.28, _on_letter)
+	_links.back = _button(_pages.server, "Back", "games", Vector2(-0.15, -0.23), 0.28, _on_link)
+	_letters["Forget"] = _button(_pages.server, "Remove address", "Forget", Vector2(0.15, -0.23), 0.28, _on_letter)
 
 	_asking = _text(_pages.wait, "", Vector2(0, 0.2), 48, 0.0005)
 	_number = _text(_pages.wait, "", Vector2(0, 0.055), 300, 0.0008)
@@ -79,6 +102,12 @@ func open() -> void:
 func show_page(page: String) -> void:
 	for p in _pages:
 		_pages[p].visible = p == page
+	if page == "server":
+		var saved := Servers.saved()
+		address = saved.trim_prefix("wss://")
+		_letters["Forget"].visible = saved != ""
+		show_server_note(SERVER_PAGE)
+		_show()
 
 
 func show_games(list: Array) -> void:
@@ -92,8 +121,13 @@ func show_games(list: Array) -> void:
 
 ## Where to create a game, or what's wrong.
 func show_note(address: String, trouble: String) -> void:
-	_empty.text = trouble if trouble != "" else "Looking…" if address == "" else "None yet. On a phone, open\n%s\nand create a game." % address
+	_empty.text = trouble if trouble != "" else "Looking…" if address == "" else "None yet. On a phone, open\n%s\nand create a game.\nIf it isn’t listed here, type its code." % address
+	_empty.font_size = clampi(1500 / maxi(address.length(), 1), 24, 44)  # the address stays on one line
 	_note.text = ""
+
+
+func show_server_note(text: String) -> void:
+	_server_note.text = text
 
 
 func note(text: String) -> void:
@@ -114,6 +148,7 @@ func show_ready(title: String, story: String) -> void:
 
 
 func key(which: String) -> RayButton: return _keys[which]
+func letter(which: String) -> RayButton: return _letters[which]
 func game_button(i: int) -> RayButton: return _games[i]
 func link_button(which: String) -> RayButton: return _links[which]
 
@@ -161,7 +196,24 @@ func _on_key(which: String) -> void:
 	_show()
 
 
+func _on_letter(which: String) -> void:
+	match which:
+		"Forget":
+			server_dropped.emit()
+			return
+		"Save":
+			server_typed.emit(address)
+			return
+		"Delete": address = address.left(-1)
+		_: address = (address + which).left(LONGEST_ADDRESS)
+	show_server_note(SERVER_PAGE)
+	_show()
+
+
 func _show() -> void:
+	_address.text = address if address != "" else "–"
+	_address.font_size = clampi(2000 / maxi(address.length(), 1), 20, 60)  # it stays on one line
+	_letters["Save"].set_strong(Servers.clean(address) != "")
 	var shown := typed.rpad(CODE_LENGTH, "–")
 	_code.text = shown.left(3) + " " + shown.right(3)
 	_keys["Join"].set_strong(typed.length() == CODE_LENGTH)
