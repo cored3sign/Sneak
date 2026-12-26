@@ -19,7 +19,7 @@ class StairLight extends Light {
 }
 
 export function bakeStairs() {
-  const { rise, land, run, mid, half, steps, door } = STAIRS, r = randomFrom(77), m = new Mesher(), boxes = [], lamps = [];
+  const { rise, land, run, mid, half, steps, door } = STAIRS, r = randomFrom(77), m = new Mesher(undefined, true), boxes = [], lamps = [];
   const w0 = X0 - half, w1 = X0 + half, end = land + run + mid, wall = "#a3a297", concrete = "#85847d", edge = "#c9a53a";
   const solid = (x0, y0, z0, x1, y1, z1, color, size = 0.45) => { m.box(x0, y0, z0, x1, y1, z1, color, size); boxes.push([x0, y0, z0, x1, y1, z1]); };
   const side = (p, u, v, n, color = wall) => m.face(p, u, v, n, color, { size: 0.42 });

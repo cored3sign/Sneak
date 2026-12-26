@@ -109,6 +109,7 @@ export class GameObject extends DurableObject {
       if (!isQuest) await this.#fromPhone(ws, m);
       else if (m.t === "news" && this.game.news(m)) this.#shareGame();
       else if (m.t === "leave" && this.game.stop()) this.#shareGame();
+      else if (m.t === "where") { const where = this.game.where(m); if (where) this.#send(this.#sockets("phone"), where); }
     }
   }
 
@@ -126,6 +127,8 @@ export class GameObject extends DurableObject {
       this.#send([ws], { t: "hosting" });
       for (const [id, { number }] of Object.entries(this.knocks)) this.#send([ws], { t: "knock", id, number });
       await this.#listOnPorches();
+    } else if (m.t === "hack") {
+      if (this.#sockets("quest").length && this.game.hack(m.what)) this.#shareGame();
     } else if (!me.host) {
       return;
     } else if (m.t === "admit" && typeof m.id === "string") {

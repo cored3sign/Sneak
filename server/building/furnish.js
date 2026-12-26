@@ -119,7 +119,12 @@ export class Furnisher {
     const some = (p, f) => { if (r.chance(p)) f(); };
     const plant = () => this.against("plant", q, 0.45, 0.45, 0.4);
     const bin = () => this.against("bin", q, 0.32, 0.32, 0.4);
-    if (n === "Storage") {
+    if (n === "Restroom") {
+      const size = [3, 2].find((k) => q.w > k * 0.95 + 1.6 || q.d > k * 0.95 + 1.6) ?? 1;
+      this.against("stalls", q, size * 0.95 + 0.04, 1.35, 2) ?? this.against("stalls", q, 0.99, 1.35, 2);
+      this.against("sinks", q, 1.6, 0.5, 0.85) ?? this.against("sinks", q, 0.9, 0.5, 0.85);
+      bin();
+    } else if (n === "Storage") {
       this.against("shelf", q, 1.6, 0.45, 2);
       this.against("crates", q, 1.3, 0.7, 0.95);
       this.against("crates", q, 0.9, 0.65, 0.95);
@@ -205,6 +210,16 @@ export class Furnisher {
 
 // What blocks walking or sight, from the furniture. [kind, from the floor, to, sees through?]
 const TABLETOP = new Set(["desk", "table", "bench"]);
+// What the player can move. The headset puts things of its own in place of these boxes.
+export const MOVES = new Set(["chair", "files", "cabinet", "crates", "bin", "plant", "cooler"]);
+
+// Where the telephone stands on a desk, in the desk's own space.
+export const phoneSpot = (it) => (it.k === "cubicle" ? [-0.78, 0.74, -0.2] : [-it.w / 2 + 0.19, it.h, -it.d / 2 + 0.23]);
+// A spot in the space of an item, in that of the floor.
+export function spotOf(it, [x, y, z]) {
+  const a = (it.turn * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  return [it.x + x * c + z * s, y, it.z - x * s + z * c];
+}
 export function boxesOf(items) {
   const out = [];
   const box = (k, it, x0, z0, x1, z1, y0, y1, more) => {
@@ -216,6 +231,15 @@ export function boxesOf(items) {
   for (const it of items) {
     const w = it.w / 2, d = it.d / 2;
     if (it.loose || it.k === "whiteboard") continue;
+    if (it.k === "stalls") {
+      const n = Math.round(it.w / 0.95);
+      for (let i = 0; i <= n; i++) box("partition", it, -w + i * 0.95, -d, -w + i * 0.95 + 0.04, d, 0.12, 2, { solid: true });
+      for (let i = 0; i < n; i++) {
+        box("partition", it, -w + i * 0.95 + 0.04, d - 0.04, -w + i * 0.95 + 0.3, d, 0.12, 2, { solid: true });
+        box("toilet", it, -w + i * 0.95 + 0.3, -d, -w + i * 0.95 + 0.7, -d + 0.62, 0, 0.42, { solid: true });
+      }
+      continue;
+    }
     if (it.k === "cubicle") {
       // `d` is 1: a desk 0.7 deep, a wall behind it and one at its side.
       box("desk", it, -w + 0.05, -d + 0.06, w - 0.35, -d + 0.76, 0.68, 0.74, { solid: true });
@@ -225,7 +249,7 @@ export function boxesOf(items) {
       box(it.k, it, -w, -d, w, d, it.h - 0.06, it.h, { solid: true });
       if (it.k === "desk") box("panel", it, -w, -d, w, -d + 0.04, 0.1, it.h - 0.06, {});
     } else {
-      box(it.k, it, -w, -d, w, d, 0, it.k === "sofa" ? 0.8 : it.h, { solid: true });
+      box(it.k, it, -w, -d, w, d, 0, it.k === "sofa" ? 0.8 : it.h, { solid: true, ...(MOVES.has(it.k) && { move: true }) });
     }
   }
   return out;

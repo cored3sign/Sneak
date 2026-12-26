@@ -8,7 +8,7 @@
 //     enough time to use what's there. Just walking the shortest way must get one caught.
 
 const CELL = 0.35, SPEED = 1.25, DT = CELL / SPEED; // one step of the search
-const BODY = 0.24, EYE = 1.62, HEAD = 1.15, CHEST = 0.75;
+const BODY = 0.24, EYE = 1.62, SITS = 1.22, HEAD = 1.15, CHEST = 0.75;
 const NARROW = (34 * Math.PI) / 180, WIDE = (70 * Math.PI) / 180, FAR = 10.2, CLOSE = 4.3; // a bit more than guard.gd sees
 export const PARTS = 6; // of a step, for walking the patrols
 const TURN = 3.4;
@@ -186,10 +186,11 @@ export class Patrol {
     this.step = 1;
     if (!this.g.loop && start === path.length - 1) { this.next = start - 1; this.step = -1; }
     this.left = 0;
-    this.facing = this.toward();
+    this.time = 0;
+    this.facing = this.g.post ? this.watch() : this.toward();
   }
 
-  legs() { const { path, loop } = this.g; return path.map((a, i) => [a, path[(i + 1) % path.length]]).slice(0, loop ? undefined : -1); }
+  legs() { if (this.g.post) return []; const { path, loop } = this.g; return path.map((a, i) => [a, path[(i + 1) % path.length]]).slice(0, loop ? undefined : -1); }
   toward() { const [x, z] = this.g.path[this.next]; return Math.atan2(-(x - this.x), -(z - this.z)); }
 
   turn(want, by) {
@@ -199,7 +200,12 @@ export class Patrol {
     return Math.abs(d) - by;
   }
 
+  // Someone at a post looks from side to side, and may nod off now and then.
+  watch() { const { turn, sweep, every } = this.g.post; return ((turn + sweep * Math.sin((this.time / every) * 2 * Math.PI)) * Math.PI) / 180; }
+  asleep() { const { awake, asleep } = this.g.post ?? {}; return !!asleep && this.time % (awake + asleep) > awake; }
+
   update(dt) {
+    if (this.g.post) { this.time += dt; this.facing = this.watch(); return; }
     const { path, loop, speed, wait } = this.g;
     if (this.left > 0) { this.left -= dt; this.turn(this.toward(), TURN * dt * 0.7); return; }
     const [x, z] = path[this.next], off = Math.hypot(x - this.x, z - this.z);
@@ -212,10 +218,10 @@ export class Patrol {
     if (this.turn(this.toward(), TURN * dt) < 0.6) { const by = Math.min(speed * dt, off); this.x += ((x - this.x) / off) * by; this.z += ((z - this.z) / off) * by; }
   }
 
-  // Where it is and looks after n steps of the search.
+  // Where it is and looks after n steps of the search, and how high its eyes are; 0 is asleep.
   moment(n) {
     while (this.moments.length <= n) {
-      this.moments.push([this.x, this.z, this.facing]);
+      this.moments.push([this.x, this.z, this.facing, this.asleep() ? 0 : this.g.post?.sits ? SITS : EYE]);
       for (let i = 0; i < PARTS; i++) this.update(DT / PARTS);
     }
     return this.moments[n];
@@ -223,13 +229,14 @@ export class Patrol {
 }
 
 // How dangerous a cell is: 1 if a guard at that moment sees someone crouching there.
-function seenFrom(world, [gx, gz, facing], c, shut) {
+function seenFrom(world, [gx, gz, facing, eye], c, shut) {
+  if (!eye) return false;
   const [x, z] = world.at(c), dx = x - gx, dz = z - gz, d = Math.hypot(dx, dz);
   if (d > FAR) return false;
   if (d < 1.1) return true;
   const a = Math.abs(bend(Math.atan2(-dx, -dz) - facing));
   if (a > (d < CLOSE ? WIDE : NARROW)) return false;
-  return world.sees(gx, EYE, gz, x, HEAD, z, shut) || world.sees(gx, EYE, gz, x, CHEST, z, shut);
+  return world.sees(gx, eye, gz, x, HEAD, z, shut) || world.sees(gx, eye, gz, x, CHEST, z, shut);
 }
 
 // Walks the whole route without looking, and counts how often someone notices.

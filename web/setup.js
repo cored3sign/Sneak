@@ -7,20 +7,21 @@ const list = (a) => (a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} a
 const capital = (s) => s[0].toUpperCase() + s.slice(1);
 
 // The choices in a sentence or two. What's usual isn't mentioned, except the main things.
-export function describe({ floors, guards, chances, alert, limit, patrols, light }) {
+export function describe({ floors, guards, chances, alert, limit, patrols, light, roam, live }) {
   const same = guards.every((g) => g === guards[0]);
   const about = guards.some(Boolean) ? (same ? `${count(guards[0], "guard")}${floors > 1 ? " on each" : ""}` : `${list(guards.map((g) => WORDS[g]))} guards`) : "no guards";
   return [
     `${count(floors, "floor")} with ${about}`,
     chances ? `${count(chances, "chance")}${floors > 1 ? " on each floor" : ""}` : "no limit to the chances",
     ...(alert !== USUAL.alert ? [`${alert} guards`] : []), ...(limit ? [`${limit} minutes`] : []),
-    ...(patrols ? [] : ["rounds not on the blueprint"]), ...(light ? [] : ["no red light"]),
+    ...(roam ? ["guards wander about"] : patrols ? [] : ["rounds not on the blueprint"]), ...(light ? [] : ["no red light"]), ...(live ? ["phones see the guards"] : []),
   ].map((s) => `${capital(s)}.`).join(" ");
 }
 
 const LABELS = {
   chances: (n) => (n ? String(n) : "No limit"), limit: (n) => (n ? `${n} min` : "None"),
   alert: capital, patrols: (on) => (on ? "Shown" : "Hidden"), light: (on) => (on ? "On" : "Off"),
+  roam: (on) => (on ? "Wander about" : "Keep to them"), live: (on) => (on ? "Yes" : "No"),
 };
 
 // Fills `root`, a <details>, and calls `changed` with the options after every choice.
@@ -34,7 +35,9 @@ ${USUAL.guards.map((_, i) => row("guards", "", "", i)).join("")}
 ${row("alert", "How quickly guards notice")}
 ${row("chances", "Chances on each floor", "Every shot costs one.")}
 ${row("limit", "Time limit")}
+${row("live", "Phones see where guards are now", "Yes makes it easier.")}
 ${row("patrols", "Guards’ rounds on the blueprint", "Hidden is harder for the phones.")}
+${row("roam", "Guards and their rounds", "Wandering guards are the hardest. There are no rounds to draw then.")}
 ${row("light", "Red light where guards look", "Off is harder for the headset.")}
 <button type="button">Back to the usual game</button></div>`;
   const box = (name, v) => root.querySelector(`input[name="${name}"][value="${v}"]`);

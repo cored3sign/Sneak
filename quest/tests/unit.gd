@@ -21,7 +21,10 @@ func read(file: String) -> Variant:
 
 func run() -> void:
 	simple()
+	doors()
+	crouching()
 	hearing_and_sight()
+	await armed()
 	stairs()
 	var floors: Array = read("mission.json").floors
 	var routes: Array = read("routes.json")
@@ -75,6 +78,81 @@ func simple() -> void:
 	check(level.land(Vector2(8, 3), Vector2(8, 6), 0.22).y < 4.8, "nobody jumps through a wall")
 	check(level.land(Vector2(12, 7), Vector2(12, 9.5), 0.22).y < 7.9, "nor a cubicle wall")
 	check(level.sees(Vector3(12, 1.62, 6), Vector3(12, 1.6, 9)) and not level.sees(Vector3(12, 1.62, 6), Vector3(12, 0.95, 8.4)), "which hides someone crouching, not standing")
+
+
+## Doors swing on their hinges, and hide what's behind them however far open they are.
+func doors() -> void:
+	var level := small()
+	level.set_door("d", true)
+	check(level.is_locked("d") and level.way(Vector2(6, 2), Vector2(6, 8)).is_empty(), "guards can't pass a locked door")
+	level.unlock("d")
+	check(not level.is_open("d") and not level.way(Vector2(6, 2), Vector2(6, 8)).is_empty() and not level.sees(Vector3(3, 1.6, 3), Vector3(3, 1.6, 7)), "unlocked, it stays shut, and guards could open it")
+	var h := level.hinges("d")
+	var free: Vector2 = h.end
+	level.swing("d", 0.4)
+	check(level.hinges("d").end.distance_to(free) > 0.3 and signf(level.hinges("d").end.y - 5.0) == h.into, "it swings into its room")
+	check(level.slide(Vector2(3, 4.85), 0.22) != Vector2(3, 4.85), "a crack isn't wide enough to walk through")
+	check(level.hinges("d").wide == Level.FLAT, "there's room to fold it back against the wall")
+	level.swing("d", Level.WIDE)
+	var leaf: Vector2 = level.hinges("d").hinge.lerp(level.hinges("d").end, 0.6)
+	check(not level.sees(Vector3(leaf.x - 0.5, 1.6, leaf.y), Vector3(leaf.x + 0.5, 1.6, leaf.y)) and level.sees(Vector3(3, 1.6, 7), Vector3(3, 1.6, 3)), "one can hide behind an open door")
+	level.soften("d")
+	check(level.slide(leaf, 0.22) == leaf, "a moving door goes past whoever is in its way")
+	level.settle("d", leaf, 0.22)
+	check(level.slide(leaf, 0.22) == leaf, "and lets them step out")
+	level.settle("d", leaf + Vector2(1, 0), 0.22)
+	check(level.slide(leaf + Vector2(0.05, 0), 0.22).distance_to(leaf) > 0.21, "and not walk through it")
+	level.swing("d", 0.0)
+	var guard := Guard.new().setup(level, {"name": "D", "path": [[3.0, 2.0], [3.0, 8.0]], "loop": false, "start": 0, "speed": 1.0, "wait": 1.0})
+	root.add_child(guard)
+	var told := []
+	var goal := [-1.0]
+	guard.opens.connect(func(id: String, on: bool) -> void:
+		if told.is_empty() or told[-1] != on:
+			told.append(on)
+		goal[0] = Level.WIDE if on else 0.0)
+	var through := false
+	for i in 72 * 8:
+		guard.update(1.0 / 72.0, Vector3(15, 1.6, 9), false, false)
+		if goal[0] >= 0.0:
+			level.swing("d", move_toward(level.hinges("d").angle, goal[0], 2.6 / 72.0))
+		through = through or absf(guard.position.z - 5.0) < 0.05 and not level.is_open("d")
+	check(told == [true, false] and not through and guard.position.z > 7.0 and level.hinges("d").angle == 0.0, "a guard opens a shut door on the patrol, goes through, and shuts it again")
+	guard.free()
+
+
+## Crouching is real, and measured against the player's own height.
+func crouching() -> void:
+	var origin := Node3D.new()
+	var camera := Node3D.new()
+	root.add_child(origin)
+	origin.add_child(camera)
+	var level := Level.new({"size": [40, 40], "height": 2.8, "doorHeight": 2.1, "rooms": [], "doors": [], "boxes": []})
+	for tall: float in [1.75, 1.2]:
+		var w := Walker.new()
+		camera.position = Vector3(20, tall, 20)
+		w.measure(camera)
+		var steps := func(high: float) -> Array:
+			var loud := 0.0
+			var from := camera.global_position
+			camera.position.y = high
+			for i in 72:
+				w.update(1.0 / 72.0, origin, camera, Vector2(0, 1), Vector2.ZERO, level)
+				loud = maxf(loud, w.noise)
+			return [loud, Vector2(from.x - camera.global_position.x, from.z - camera.global_position.z).length(), w.low]
+		var up: Array = steps.call(tall)
+		var nod: Array = steps.call(tall * 0.88)
+		var down: Array = steps.call(tall * 0.7)
+		check(up[0] > 4.0 and not up[2] and nod[0] > 4.0 and not nod[2] and down[0] == 0.0 and down[2] and down[1] < up[1] * 0.6, "eyes at %.2f m: crouching is slower and silent, nodding isn't crouching" % tall)
+	origin.free()
+	var hud := Hud.new()
+	root.add_child(hud)
+	hud.hear(4.5, 0.4)
+	hud.update(0.0, false)
+	check(roundi(hud.level * 100) == 40 and roundi(hud.loudness) == 56 and hud._number.text == "56 dB", "the meter shows a loud step, and how far it is from being heard")
+	hud.update(3.0, true)
+	check(hud.level == 0.0 and hud._number.text == "25 dB" and hud._word.text == "Crouched", "then silence, and crouching")
+	hud.free()
 
 
 ## Down one flight, round, and down the other, and never through anything.
@@ -133,6 +211,12 @@ func hearing_and_sight() -> void:
 	check(guard.sight_of(Vector3(9, 1.6, 6.5), false) > guard.sight_of(Vector3(13, 1.6, 6.5), false), "closer is easier to see")
 	check(guard.sight_of(Vector3(15.8, 1.6, 6.5), false) == 0.0, "too far to see")
 	check(guard.sight_of(Vector3(2, 1.6, 6.5), false) == 0.0, "a guard has no eyes in the back")
+	guard.position = Vector3(12, 0, 5.6)
+	guard.facing = PI
+	check(guard.sight_of(Vector3(12, 1.6, 8.6), false) > 0.0 and guard.sight_of(Vector3(12, 0.9, 8.3), true) == 0.0, "sees a head above a cubicle wall, and nobody who ducks behind it")
+	guard.reset()
+	guard.update(0.01, nobody, false, true)
+	check(guard.earshot(Vector3(9, 0, 6.5), 2.0) < guard.earshot(Vector3(7, 0, 6.5), 2.0) and guard.earshot(Vector3(6, 0, 6.5), 2.0) >= 1.0, "a noise counts for more close by")
 	var fired := [0]
 	guard.fired.connect(func() -> void: fired[0] += 1)
 	for i in 72 * 40:
@@ -171,7 +255,7 @@ func hearing_and_sight() -> void:
 func proof(mission: Dictionary, route: Dictionary) -> void:
 	var level := Level.new(mission)
 	for d: Dictionary in level.data.doors:
-		if d.has("id"):
+		if d.has("id") and not Level.is_plain(d.id):
 			level.set_door(d.id, true)
 	var spot := {}
 	for g: Dictionary in mission.gadgets:
@@ -227,6 +311,44 @@ func proof(mission: Dictionary, route: Dictionary) -> void:
 	strolled += shots[0]
 	for g in guards:
 		g.free()
+
+
+## The gun is in both hands, whatever the body does, and no two guards on a floor look the same.
+func armed() -> void:
+	var level := small()
+	var kinds := {}
+	var worst := 0.0
+	var spent := 0
+	var runs := 0
+	for n in 3:
+		var g := Guard.new().setup(level, {"name": "ABC"[n], "path": [[5.0, 6.5], [17.0, 6.5]], "loop": false, "start": 0, "speed": 1.0, "wait": 1.0})
+		root.add_child(g)
+		kinds["%d %d" % [g.looks.build, g.looks.gun]] = true
+		var s: Skeleton3D = g._arms.get_skeleton()
+		var t: Transform3D = g._body.global_transform.affine_inverse()
+		g._arms.active = true
+		for move: String in ["Walk", "Idle_Gun", "Idle_Gun_Pointing"]:
+			for up: float in [0.0, 1.0]:
+				g._arms.raised = up
+				g._moves.play("CharacterArmature|" + move, 0)
+				g._moves.advance(0.4)
+				var before := Time.get_ticks_usec()
+				g._arms._process_modification()
+				spent += Time.get_ticks_usec() - before
+				runs += 1
+				t = g._body.global_transform.affine_inverse()
+				var gun: Transform3D = t * g._arms._gun.global_transform
+				var barrel := -gun.basis.z.normalized()
+				worst = maxf(worst, barrel.angle_to(Vector3.FORWARD) if up == 1.0 else 0.0)
+				for side in ["L", "R"]:
+					var palm: Vector3 = (t * s.global_transform * s.get_bone_global_pose(s.find_bone("Middle2." + side))).origin
+					var spot: Vector3 = gun.origin if side == "R" else gun.origin + gun.basis.orthonormalized() * (Guns.HOLDS[g.looks.gun].left as Vector3)
+					worst = maxf(worst, palm.distance_to(spot) - 0.085)
+		g.free()
+	check(kinds.size() == 3, "three guards, three builds and guns")
+	check(worst < 0.05, "both hands are on every gun, and it points ahead when aimed (%.3f off)" % worst)
+	print("ok   posing the arms takes %.2f ms" % (spent / 1000.0 / runs))
+	await process_frame
 
 
 ## Each part of the hand moves by itself, and takes hold of things.

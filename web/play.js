@@ -1,9 +1,10 @@
 // A game on a phone: letting the headset in, starting, and the papers.
-import { blueprint, lockList, locks, fuseDiagram, symbolChart, alarmManual } from "./drawings.js";
+import { blueprint, moveLive, lockList, locks, fuseDiagram, symbolChart, alarmManual } from "./drawings.js";
 import { makeZoomable } from "./zoom.js";
 import { keepAlive, retryDelay } from "./alive.js";
-import { savedName, saveName, savedGame, saveGame, savedOptions, saveOptions } from "./memory.js";
+import { savedName, saveName, savedGame, saveGame, savedOptions, saveOptions, savedNotes, saveNotes } from "./memory.js";
 import { makeSetup } from "./setup.js";
+import { makeNotes } from "./notes.js";
 
 const $ = (id) => document.getElementById(id);
 const id = location.pathname.split("/").pop();
@@ -37,6 +38,7 @@ function handle(m) {
   switch (m.t) {
     case "game": showGame(m.game); break;
     case "people": showPeople(m); break;
+    case "where": showWhere(m); break;
     case "knock": knocks.set(m.id, m.number); showKnock(); break;
     case "knock-over": knocks.delete(m.id); showKnock(); break;
     case "error": $("ended-text").textContent = m.msg; $("ended").hidden = false; break;
@@ -117,6 +119,12 @@ function newsOf(last) {
   const what = last.replace(/^\d:/, "");
   if (what === "exit") return [`They’re on floor ${papers.plan.number}. New floor, new papers!`];
   if (NEWS[what]) return NEWS[what];
+  if (what === "captive") return ["The captive is free, and on the way out!"];
+  if (/^(note|map|trophy|key|slippers)$/.test(what)) return ["They found something"];
+  if (what.startsWith("hack:") || what.startsWith("fixed:")) {
+    const it = hackable().find((h) => `${papers.plan.number}:${h.id}` === last.slice(last.indexOf(":") + 1));
+    return [it ? `${it.title}: ${what.startsWith("hack:") ? it.now : "quiet again"}` : ""];
+  }
   if (what.startsWith("card-")) return [`They have the ${what.slice(5)} card`];
   const d = papers.plan.doors.find((q) => q.id === what);
   return [d ? `Room ${d.room} is open` : ""];
@@ -144,6 +152,8 @@ function showGame(g) {
       ? `It took ${time(g.seconds)}${g.hits ? ` and ${g.hits === 1 ? "one bullet" : `${g.hits} bullets`}` : ", without a single shot"}.`
       : `${g.last === "time" ? "Time ran out" : "They ran out of chances"}${papers ? ` on floor ${papers.plan.number}, with ${done.length} of its ${papers.plan.steps.length} steps done` : ""}.`;
   }
+  if (over && g.score) $("score").innerHTML = `${g.score.lines.map(([what, n, points]) => `<tr><td>${what}</td><td>${n}</td><td>${points}</td></tr>`).join("")}<tr><td>${g.score.rank}</td><td></td><td>${g.score.total}</td></tr>`;
+  hackAt = performance.now() + (g.hackIn ?? 0) * 1000;
   if (g.state === "waiting" || !papers) return;
   $("floor").textContent = `Floor ${papers.plan.number}`;
   $("goal").textContent = goal(done);
@@ -160,12 +170,45 @@ function showGame(g) {
     shownFloor = papers.plan.number;
     layOut();
   }
-  if (first) return;
+  showHacks();
+  if (first) { openNotes(savedNotes(building())); return; }
   if (before && g.last && g.state === "playing") {
     const [text, bad] = newsOf(g.last);
-    news(text, bad);
+    if (text) news(text, bad);
     if (bad) navigator.vibrate?.(200);
   }
+}
+
+// ---------------------------------------------------------------- hacking
+let hackAt = 0; // when the next hack can be done
+const doneHere = () => game.done.flatMap(undo(papers.plan.number));
+// Telephones, but not in rooms that are still locked, and doors with a lock.
+function hackable() {
+  const { phones = [], doors, rooms } = papers.plan, done = doneHere(), named = (id) => rooms.find((q) => q.id === id).name;
+  const gates = doors.filter((d) => d.id.startsWith("gate"));
+  return [
+    ...phones.filter((p) => !gates.some((d) => d.room === p.room && !done.includes(d.id))).map((p) => ({ id: p.id, title: `Telephone in ${p.room}`, name: named(p.room), act: "Ring", now: "ringing" })),
+    ...gates.map((d) => ({ id: d.id, title: `Door of ${d.room}`, name: named(d.room), act: "Set off", now: "alarm on" })),
+  ].sort((a, b) => a.title.localeCompare(b.title));
+}
+function showHacks() {
+  if (!papers || game?.state !== "playing") return;
+  const wait = Math.ceil((hackAt - performance.now()) / 1000), on = (id) => game.hacks?.includes(`${papers.plan.number}:${id}`), list = hackable();
+  const text = game.hacks ? (wait > 0 ? `The line is free again in ${wait} s` : "The line is free") : "The server is older than this page, and can’t do this.";
+  if ($("hack-wait").textContent !== text) $("hack-wait").textContent = text;
+  const key = JSON.stringify([game.run, list, wait > 0, game.hacks]);
+  if ($("hacks").dataset.key !== key) {
+    $("hacks").dataset.key = key;
+    $("hacks").innerHTML = list.map((h) => `<li class="${on(h.id) ? "on" : ""}"><p>${h.title}<span>${h.name}</span></p><button type="button" data-hack="${h.id}"${on(h.id) || wait > 0 || !game.hacks ? " disabled" : ""}>${on(h.id) ? h.now[0].toUpperCase() + h.now.slice(1) : h.act}</button></li>`).join("");
+    for (const el of $("plan").querySelectorAll("[data-id]")) el.classList.toggle("ringing", !!on(el.dataset.id));
+  }
+}
+$("hacks").addEventListener("click", ({ target }) => { if (target.dataset.hack) tell({ t: "hack", what: `${papers.plan.number}:${target.dataset.hack}` }); });
+setInterval(showHacks, 500);
+
+function showWhere({ floor, at }) {
+  const live = $("plan").querySelector(".live");
+  if (live && papers?.plan.number === floor && game.state === "playing") moveLive(live, at);
 }
 
 const time = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, "0")}`;
@@ -191,8 +234,9 @@ function layOut() {
   $("panels").innerHTML = papers.panels.map((p) => `<div><h3>Panel ${p.tag}</h3>${fuseDiagram(p, papers.loads)}</div>`).join("");
   $("manual").innerHTML = alarmManual(papers.models);
   open("building");
-  $("rounds").textContent = !game.rules.patrols ? "The guards’ rounds aren’t on this plan, so ask what they see."
-    : papers.plan.guards.length ? "Red dashes are the guards’ rounds, not where they are now, so ask." : "Nobody is on patrol on this floor.";
+  delete $("hacks").dataset.key;
+  $("rounds").textContent = game.rules.roam ? "These guards wander about, so there are no rounds to show." : !game.rules.patrols ? "The guards’ rounds aren’t on this plan, so ask what they see."
+    : papers.plan.guards.length ? game.rules.live ? "Red dashes are the guards’ rounds, and white letters show where they are now." : "Red dashes are the guards’ rounds, and a letter without dashes stays there. It isn’t where they are now, so ask." : "Nobody is on patrol on this floor.";
   $("alarm-room").textContent = papers.plan.gadgets.find((g) => g.type === "alarm").room;
   $("chart").innerHTML = symbolChart(papers.symbols, papers.chart);
   $("plan").innerHTML = blueprint(papers.plan);
@@ -201,6 +245,9 @@ function layOut() {
 }
 let reset = () => {};
 $("whole").addEventListener("click", () => reset());
+
+const building = () => `${id}:${shownRun}`;
+const openNotes = makeNotes({ text: $("note-text"), pad: $("pad"), undo: $("note-undo"), clear: $("note-clear"), hint: $("pad-hint") }, (notes) => saveNotes(building(), notes));
 
 const tabs = [...document.querySelectorAll("[role=tab]")];
 function open(sheet) {

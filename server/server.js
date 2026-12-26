@@ -231,6 +231,7 @@ function seatHeadset(entry, ws) {
     entry.touched = Date.now();
     if (m.t === "news" && entry.game.news(m)) shareGame(entry);
     if (m.t === "leave" && entry.game.stop()) shareGame(entry);
+    if (m.t === "where") { const where = entry.game.where(m); if (where) tellPhones(entry, where); }
   });
   ws.on("close", () => {
     if (entry.quest !== ws) return;
@@ -246,6 +247,8 @@ function fromPhone(entry, ws, m) {
     send(ws, { t: "hosting" });
     for (const { id, number } of entry.knocks.values()) send(ws, { t: "knock", id, number });
     listNearby();
+  } else if (m.t === "hack") {
+    if (entry.quest && entry.game.hack(m.what)) shareGame(entry);
   } else if (!ws.host) {
     return;
   } else if (m.t === "admit") {

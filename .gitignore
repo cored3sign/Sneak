@@ -6,6 +6,7 @@ quest/.godot/
 quest/android/
 quest/addons/godotopenxrvendors/
 *.import
+!quest/textures/*.import
 *.keystore
 *.jks
 export_credentials.cfg

@@ -30,7 +30,8 @@ test("every paper is drawn from the mission", () => {
     const count = (text, cls) => text.split(`class="${cls}"`).length - 1;
     assert.equal(count(drawn, "lock"), plan.doors.length - 1);
     assert.equal(count(drawn, "note card"), plan.gadgets.filter((g) => g.type === "card").length);
-    assert.equal(count(drawn, "guard"), plan.guards.length);
+    assert.equal(count(drawn, "guard") + count(drawn, "guard post"), plan.guards.length);
+    assert.equal(count(drawn, "note phone"), plan.phones.length);
     assert.equal(count(drawn, "stairs"), plan.number === 2 ? 2 : 1);
     assert.equal(count(bare, "guard") + count(bare, "lock"), 0);
     assert.ok(!drawn.includes("NaN") && !drawn.includes("undefined"));

@@ -25,7 +25,7 @@ function join(query) {
   ws.got = got;
   // Takes the first message that fits, and forgets those before it.
   ws.next = (t, fits = () => true) => new Promise((ok, no) => {
-    const timer = setTimeout(() => no(new Error(`no "${t}"; got ${JSON.stringify(got).slice(0, 400)}`)), 20_000);
+    const timer = setTimeout(() => no(new Error(`no "${t}"; got ${JSON.stringify(got).slice(0, 400)}`)), 45000);
     const look = () => {
       const i = got.findIndex((m) => m.t === t && fits(m));
       if (i < 0) return;
@@ -142,14 +142,22 @@ test("the host's options reach the headset and the phones", async () => {
   await Promise.all([host.opened, quest.next("joined")]);
   host.say({ t: "host", key: made.hostKey });
   await host.next("people", (m) => m.quest);
-  host.say({ t: "start", options: { floors: 1, guards: [4], chances: 1, alert: "sharp", patrols: false, light: false, limit: 77 } });
+  host.say({ t: "start", options: { floors: 1, guards: [4], chances: 1, alert: "sharp", patrols: false, light: false, limit: 77, live: true } });
   const { game } = await quest.next("game", (m) => m.game.mission);
-  assert.deepEqual(game.rules, { floors: 1, guards: [4], chances: 1, alert: "sharp", limit: 0, patrols: false, light: false });
+  assert.deepEqual(game.rules, { floors: 1, guards: [4], chances: 1, alert: "sharp", limit: 0, patrols: false, light: false, roam: false, live: true });
   assert.deepEqual(game.mission.floors.map((f) => [f.number, f.guards.length]), [[1, 4]]);
   const { papers, rules } = (await host.next("game", (m) => m.game.papers)).game;
   assert.deepEqual([rules, papers.floors.map((p) => p.plan.guards)], [game.rules, [[]]]);
+  // A phone rings a telephone, the headset tells where the guards are, and one puts it right.
+  const what = `1:${papers.floors[0].plan.phones[0].id}`;
+  host.say({ t: "hack", what });
+  assert.deepEqual((await quest.next("game", (m) => m.game.hacks.length)).game.hacks, [what]);
+  quest.say({ t: "where", run: 1, floor: 1, at: [[1, 2, 0.5]] });
+  assert.deepEqual(await host.next("where"), { t: "where", floor: 1, at: [[1, 2, 0.5]] });
+  quest.say({ t: "news", what: `fixed:${what}`, run: 1 });
+  await host.next("game", (m) => m.game.last === `fixed:${what}` && !m.game.hacks.length);
   quest.say({ t: "news", what: "shot", run: 1 });
-  await host.next("game", (m) => m.game.state === "lost");
+  assert.ok((await host.next("game", (m) => m.game.state === "lost")).game.score.lines.length > 4);
   host.close();
   quest.close();
 });

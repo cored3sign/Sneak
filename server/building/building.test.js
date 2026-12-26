@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { makeBuilding, GUARDS } from "./floor.js";
 import { verify, bend, Patrol, LIMITS } from "./verify.js";
-import { bake, pack, packAll } from "./mesh.js";
+import { bake, bakeAll, pack, packAll } from "./mesh.js";
 import { bakeStairs, STAIRS } from "./stairs.js";
 import { dealMission } from "../mission.js";
 import { Game } from "../game.js";
@@ -91,7 +91,7 @@ test("a turn is never more than half way round", () => {
 });
 
 test("patrols keep to straight lines and never stand still for good", () => {
-  for (const f of floors) for (const g of f.guards) {
+  for (const f of floors) for (const g of f.guards.filter((q) => !q.post)) {
     const p = new Patrol(g), seen = new Set();
     for (let i = 0; i < 4000; i++) { p.update(0.05); seen.add(p.next); }
     assert.equal(seen.size, g.path.length, `guard ${g.name}, seed ${f.seed}`);
@@ -103,6 +103,41 @@ test("patrols keep to straight lines and never stand still for good", () => {
       if (by > 0.2) assert.ok(Math.abs(bend(Math.atan2(x - u, z - w) - facing)) < 1.7, `guard ${g.name} at step ${n}, seed ${f.seed}`);
       if (Math.abs(bend(q.moment(n + 1)[2] - facing)) > 1.2) assert.fail("spins");
     }
+  }
+});
+
+test("posts stay where they are, and those who nod off see nothing meanwhile", () => {
+  const posts = floors.flatMap((f) => f.guards.filter((g) => g.post).map((g) => [f, g]));
+  assert.ok(posts.length && floors.every((f) => !f.guards[0].post));
+  for (const [f, g] of posts) {
+    const p = new Patrol(g), [x, z] = p.moment(0), eyes = new Set();
+    for (let n = 0; n < 1500; n++) { const m = p.moment(n); assert.ok(m[0] === x && m[1] === z, `guard ${g.name}, seed ${f.seed}`); eyes.add(m[3]); }
+    assert.equal(eyes.has(0), !!g.post.asleep);
+    assert.ok(!f.boxes.some(({ k, solid, b }) => solid && k !== "seat" && x > b[0] - 0.2 && x < b[3] + 0.2 && z > b[2] - 0.2 && z < b[5] + 0.2), `guard ${g.name} is stuck in something, seed ${f.seed}`);
+  }
+});
+
+test("what can be moved is drawn apart, and stands where its box is", () => {
+  const b = structuredClone(buildings[0]);
+  bakeAll(b, bakeStairs());
+  for (const f of b.floors) {
+    assert.ok(f.things.length > 60 && f.hides.length >= 6 && f.phones.length && f.captive && f.restroom.room !== f.captive.room, `seed ${f.seed}`);
+    const inside = f.rooms.find((q) => q.id === f.captive.room).r, [x, , z] = f.captive.at;
+    assert.ok(x > inside[0] && x < inside[0] + inside[2] && z > inside[1] && z < inside[1] + inside[3]);
+    let end = null;
+    for (const t of f.things) {
+      assert.ok(t.v[1] > t.v[0] && t.i[1] > t.i[0] && t.at.concat(t.turn, t.size).every(Number.isFinite), t.k);
+      if (end) assert.deepEqual([t.v[0], t.i[0]], end, "one after another");
+      end = [t.v[1], t.i[1]];
+    }
+    const moving = f.boxes.filter((q) => q.move && q.solid);
+    assert.ok(moving.length && moving.every(({ b: q }) => f.things.some((t) => t.at[0] > q[0] - 0.05 && t.at[0] < q[3] + 0.05 && t.at[2] > q[2] - 0.05 && t.at[2] < q[5] + 0.05)), `seed ${f.seed}`);
+    assert.ok(f.zones.every((q) => q.v[1] > q.v[0]) && f.zones.some((q) => q.lamps));
+    const m = dealMission(f).headset, spots = m.finds.map((q) => q.zone);
+    assert.deepEqual(m.finds.map((q) => q.k).sort(), ["help", "map", "note", "trophy"], `seed ${f.seed}`);
+    assert.ok(new Set(spots).size >= 3, `seed ${f.seed}: spread over the floor`);
+    const pad = m.gadgets.find((g) => g.type === "keypad" && g.door !== "cell"), note = m.finds.find((q) => q.k === "note");
+    assert.ok(note.text === pad.code && note.zone !== pad.label && m.gadgets.some((g) => g.type === "card" && g.color === m.carry.color));
   }
 });
 

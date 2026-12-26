@@ -10,10 +10,13 @@ export FLOOR SEED
 trap 'rm -rf "$FLOOR"' EXIT
 "$GODOT" --headless --xr-mode off --path quest --import >/dev/null 2>&1 || true
 # The game is played while the unit tests run.
-(node tools/sample-floor.mjs "$FLOOR" "$SEED" >/dev/null && perl -e 'alarm shift; exec @ARGV' 80 "$GODOT" --headless --xr-mode off --path quest --script res://tests/unit.gd > "$FLOOR/out" 2>&1) & unit=$!
+run() { perl -e 'alarm shift; exec @ARGV' 90 "$GODOT" --headless --xr-mode off --path quest --script "res://tests/$1.gd" > "$FLOOR/$1.out" 2>&1; }
+(node tools/sample-floor.mjs "$FLOOR" "$SEED" >/dev/null; run unit & run more; wait) & units=$!
 status=0
 node quest/tests/play.mjs "$GODOT" || status=1
-wait $unit || status=1
-grep -E '^(ok|FAIL)|SCRIPT ERROR|Parse Error|at: .*res://' "$FLOOR/out" || true
-if grep -qE 'SCRIPT ERROR|Parse Error' "$FLOOR/out" || ! grep -q '^END' "$FLOOR/out"; then echo "FAIL the unit tests didn't finish cleanly"; status=1; fi
+wait $units || true
+for part in unit more; do
+  grep -E '^(ok|FAIL)|SCRIPT ERROR|Parse Error|at: .*res://' "$FLOOR/$part.out" || true
+  if grep -qE '^FAIL|SCRIPT ERROR|Parse Error' "$FLOOR/$part.out" || ! grep -q '^END' "$FLOOR/$part.out"; then echo "FAIL $part.gd didn't finish cleanly"; status=1; fi
+done
 exit $status

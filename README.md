@@ -34,7 +34,7 @@ npx wrangler login       # opens a browser to sign in to Cloudflare
 npm run deploy           # prints your server's address
 ```
 
-The first deploy makes 90 buildings, which takes several minutes, and uploads about 270 MB. If it's your first Cloudflare project, it also asks you to choose a `workers.dev` name.
+The first deploy makes 90 buildings, which takes several minutes, and uploads about 330 MB. If it's your first Cloudflare project, it also asks you to choose a `workers.dev` name.
 
 The address looks like `sneak.example.workers.dev`. Tell the headset once: open Sneak, choose **Set the server's address**, type it and choose **Save**.
 
@@ -72,6 +72,8 @@ If the headset doesn't list the game, choose **Type a code instead**. That can h
 | Time limit | **None**, or 10, 20, 30 or 45 minutes |
 | Guards' rounds on the blueprint | **Shown**, or hidden |
 | Red light where guards look | **On** or off |
+| Where guards are now | **Not shown**, or live on the phones (easier) |
+| Guards wander about | **No**, or yes: no fixed rounds, so no rounds on the blueprint either (harder) |
 
 The usual game is in bold. Your browser remembers what you chose, and you can change it before every game. For a first try, take one floor with one calm guard.
 
@@ -79,7 +81,20 @@ The usual game is in bold. Your browser remembers what you chose, and you can ch
 
 You start locked in a room on the top floor. Every floor's exit leads to a stairwell down; the next one is on the opposite side, because the stairs are blocked further down. Leave floor 1 and you've won.
 
-Guards see what's on the red shape on the floor. Crouch behind the cubicle walls. Being shot takes you back to where that floor starts, and costs a chance. Each new floor gives new chances.
+Guards see what's on the red shape on the floor, as long as your head shows. Hide behind doors, boxes and cubicle walls. They also hear you: a small meter low in your view shows how loud you are, and turns red when the nearest guard can hear it. Being shot takes you back to where that floor starts, and costs a chance. Each new floor gives new chances.
+
+Guards have lives of their own:
+
+- Some sit or stand watch at the end of a corridor, and some of those nod off. They wake with a start.
+- They take breaks to smoke, to mumble with each other, or to go to the restroom. While you hear whistling in there, they're busy.
+- One on each floor has a copy of a keycard on the back pocket, or on the lap when asleep. You can take it.
+- They go and look when they hear something fall, when a light goes on or off, and when furniture isn't where they left it.
+
+Phones can **hack**: ring an office telephone or set off a door alarm, once every 25 seconds. A guard goes there and puts it right.
+
+Somebody is tied up on every floor. Pull off both ropes and they find their own way out. That's extra points, and so are the things hidden under papers and cartons: a map, a door code, a collector's item, and something that helps, such as a master key that opens one lock without its puzzle.
+
+At the end there's a score, on the phones and in the headset, for floors, time, captives and finds, less a bit for every time you were seen or shot.
 
 The server makes up the rooms, doors, patrols and puzzles of every building, and checks that it can be won unseen before anyone plays it. On your computer every game gets a new building. The internet server picks one made beforehand, 30 of each size, and deals new codes, wires and breakers each time.
 
@@ -90,11 +105,19 @@ The server makes up the rooms, doors, patrols and puzzles of every building, and
 | Left stick | Walk. Push gently to walk quietly |
 | Right stick forward, then let go | Jump up to 4 metres, but not through walls |
 | Right stick sideways | Turn |
-| A or X | Crouch and stand up. Really crouching works too |
+| Really crouch | Move slowly without a sound, also when you jump. A sign low in your view shows when you're low enough |
+| Take a door handle (grip) and pull or push | Open or shut a door. Slowly by hand it makes no sound |
 | Lift your index finger off the trigger | Point: flip breakers and press keys with your fingertip |
 | Trigger | Pinch with thumb and index finger: tear out wires, pick up keycards |
 | Grip | Close the other three fingers: take hold of the main switch and pull it down |
-| Point from up to 2 metres and pull the trigger | Use something without touching it |
+| Point from up to 2 metres and pull the trigger | Use something without touching it, such as a light switch |
+| Grip or trigger on a thing | Pick up small things, and let go to put them down or throw them. Hold a chair, box or cabinet to push it about |
+| Grip in empty air | Open your bag: point at what you want and pull the trigger. **Settings** has **Comfort mode**, which turns the left stick off so that you only jump |
+| Grip on a computer's mouse | Move the arrow. The trigger clicks, and a double click opens a file |
+
+Unlocked doors stay shut until you open them, and you can shut them behind you. Guards open doors on their way and shut them again.
+
+On the phones, **Notes** is a sheet to type or write on with your finger. It stays on your phone, and a new building starts with an empty one.
 
 Keycards hang on your left sleeve. Hold one to a reader, or bring your sleeve to it. The controllers sense the thumb and the index finger one by one, but the other three only together.
 
@@ -120,9 +143,10 @@ npm install
 npm test                                   # server, buildings, papers, phone pages
 npm run test:relay                         # the internet server, on this computer; no account needed
 GODOT=/path/to/godot tools/test-quest.sh   # the headset app, without a headset
+node tools/make-sounds.mjs                 # makes every sound; make-textures.mjs makes the grain of the floors
 SNEAK_SEED=7 npm start                     # the same building every time
 ```
 
 ## License
 
-[MIT](LICENSE). The models of the hands and the guards are other people's work, under [their own licenses](quest/models/LICENSES.md).
+[MIT](LICENSE). The models of the hands, the guards and the captives are other people's work, under [their own licenses](quest/models/LICENSES.md).

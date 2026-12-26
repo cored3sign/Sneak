@@ -2,10 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { dealMission, dealBuilding } from "./mission.js";
 import { makeFloor, makeBuilding } from "./building/floor.js";
+import { bakeAll } from "./building/mesh.js";
+import { bakeStairs } from "./building/stairs.js";
 import { Game } from "./game.js";
 import { USUAL, CHOICES, cleanOptions } from "../web/options.js";
 
-const floors = [3, 40_000, 90_000].map(makeFloor);
+const floors = [3, 40_000, 90_000].map(makeFloor), dressed = makeBuilding(5);
+bakeAll(dressed, bakeStairs());
 
 test("the papers always lead to the one right answer", () => {
   for (let i = 0; i < 900; i++) {
@@ -92,6 +95,39 @@ test("the third shot loses, and starting again deals a new mission", () => {
   assert.equal(g.state, "lost");
   assert.ok(g.start(dealMission(floors[0]), 0));
   assert.deepEqual([g.state, g.run, g.shot, g.done], ["playing", 2, 0, []]);
+});
+
+test("extras: finds, the captive, and a door opened with the master key", () => {
+  const g = new Game(), m = dealBuilding(dressed), say = (what, by) => g.news({ what, run: 1, by }, 60_000);
+  assert.equal(new Set(m.extras).size, m.extras.length);
+  assert.equal(new Set(m.headset.floors.map((f) => f.finds.find((q) => q.k === "trophy").look)).size, 3);
+  g.start(m, 0);
+  say("3:power"); say("3:door");
+  const card = m.headset.floors[0].gadgets.find((x) => x.type === "reader" && x.door !== "exit").door, keyed = m.headset.floors.find((f) => f.finds.some((q) => q.id === "key")).number;
+  assert.ok(!say(`3:${card}`) && !say(`3:${card}`, "key"), "there's no key yet");
+  assert.ok(say(`${keyed}:key`) && !say(`${keyed}:key`) && !say("3:exit", "key") && !say("3:nothing"));
+  assert.ok(say(`3:${card}`, "key") && g.extras.includes(`${keyed}:key.used`));
+  assert.ok(!say(`2:${m.headset.floors[1].gadgets.find((x) => x.type === "reader" && x.door !== "exit").door}`, "key"), "it works once");
+  assert.ok(say("3:captive") && say("seen") && say("seen") && !g.view(true).score);
+  for (const s of m.steps) if (s.id !== m.steps.at(-1).id) say(s.id);
+  assert.ok(say("1:exit"));
+  const { total, rank, lines } = g.view(false).score, of = (what) => lines.find((l) => l[0] === what);
+  assert.deepEqual([of("Captives freed")[2], of("Finds")[2], of("Times seen")[2], of("Floors left behind")[2]], [500, 150, -200, 3000]);
+  assert.ok(total === lines.reduce((s, l) => s + l[2], 0) && rank);
+  assert.equal(JSON.stringify(m.papers).includes('"finds"'), false);
+});
+
+test("hacks: one at a time, until a guard has put it right", () => {
+  const g = new Game(), m = dealBuilding(dressed);
+  assert.ok(!g.hack("3:phone1"));
+  g.start(m, 0);
+  assert.ok(g.hack("3:phone1", 1000) && !g.hack("3:phone1", 1000) && !g.hack("3:gate1", 20_000) && !g.hack("3:cell", 90_000) && !g.hack({}, 90_000));
+  assert.ok(g.view(false, false, 11_000).hackIn === 15 && g.view(true, false).hacks[0] === "3:phone1");
+  assert.ok(g.hack("3:gate1", 90_000) && g.news({ what: "fixed:3:phone1", run: 1 }) && !g.news({ what: "fixed:3:phone1", run: 1 }));
+  assert.deepEqual(Game.load(g.save(), m).hacks, ["3:gate1"]);
+  assert.equal(g.where({ run: 1, floor: 3, at: [[1, 2, 3]] }), null, "only if the host wants it");
+  g.rules = { ...USUAL, live: true };
+  assert.deepEqual(g.where({ run: 1, floor: 3, at: [[1, 2, 3], ["x", 2, 3], null] }), { t: "where", floor: 3, at: [[1, 2, 3]] });
 });
 
 test("options from a browser are checked, and what's missing is as usual", () => {

@@ -11,6 +11,8 @@ signal done(step: String)
 signal said(text: String)  # something to tell the player
 signal siren(at: Vector3)  # a wrong wire
 signal sounded(which: String)
+signal moved_door(at: Vector3)  # loud enough to be heard near by
+signal heard_door(at: Vector3)  # fell shut by itself
 
 const REACH := 2.0
 const NEAR := 9.0  # metres; things further away aren't drawn
@@ -27,6 +29,7 @@ const CARD_COLORS := {
 	"blue": Color(0.12, 0.33, 0.78), "green": Color(0.1, 0.5, 0.25), "yellow": Color(0.92, 0.72, 0.1),
 	"purple": Color(0.45, 0.2, 0.62), "exit": Color(0.78, 0.1, 0.07),
 }
+const WOOD := Color(0.42, 0.33, 0.24)
 const STEEL := Color(0.29, 0.36, 0.42)
 const EXIT_STEEL := Color(0.45, 0.14, 0.11)
 const LEVER_UP := 0.75  # radians, off
@@ -39,9 +42,9 @@ var steps: Array[String] = []  # done so far
 
 var _mission := {}
 var _gadgets: Array[Dictionary] = []  # { type, node, and what its kind needs }
-var _doors := {}  # id -> { hinge, open: 0 to 1, way, lamps, room }
+var _doors := {}  # id -> { hinge, goal: where it swings to or -1, handle, lamps, room }; see also level.gd
 var _cards := {}  # color -> { grip, home }
-var _opened := {}  # door id -> true
+var _opened := {}  # door id -> true, once it isn't locked
 var _buttons := {}  # by name, for tests
 var _grips := {}
 var _look_t := 0.0
@@ -55,8 +58,12 @@ func deal(mission: Dictionary, from: Level, rooms: Building, already: Array) -> 
 	clear()
 	for d: Dictionary in level.data.doors:
 		if d.has("id"):
+			if not Level.is_plain(d.id):
+				level.set_door(d.id, true)
 			_build_door(d)
-			level.set_door(d.id, true)
+			_swing_door(d.id, level.hinges(d.id).angle)
+			if d.id == "entry":
+				level.unlock(d.id)
 	for g: Dictionary in mission.gadgets:
 		var node := Node3D.new()
 		node.position = Level.to_place(g.at)
@@ -80,6 +87,15 @@ func deal(mission: Dictionary, from: Level, rooms: Building, already: Array) -> 
 		if step in steps:
 			_restore(g, step)
 	_show_all()
+
+
+## Lamps went on or off.
+func relight() -> void:
+	for g in _gadgets:
+		_light(g.node, g.node.global_position + g.node.global_basis.z * 0.4)
+	for id: String in _doors:
+		var d := level.door(id)
+		_light(_doors[id].hinge, Vector3(d.x, 1.2, d.z - level.hinges(id).into * 0.6))
 
 
 func clear() -> void:
@@ -113,7 +129,7 @@ func _restore(g: Dictionary, step: String) -> void:
 		"card":
 			_hang(g.about.color)
 	if g.about.has("door") and g.type != "sign":
-		_open(g.about.door, true)
+		_unlock(g.about.door)
 
 
 func button(which: String) -> RayButton: return _buttons.get(which)
@@ -127,7 +143,7 @@ func gadget(type: String, step := "") -> Dictionary:
 	return {}
 
 
-func is_open(id: String) -> bool:
+func is_unlocked(id: String) -> bool:
 	return _opened.has(id)
 
 
@@ -138,10 +154,7 @@ func _finish(step: String) -> void:
 
 ## Every frame while playing.
 func update(delta: float, eye: Vector3) -> void:
-	for d: Dictionary in _doors.values():
-		if d.open < 1.0 and _opened.has(d.id):
-			d.open = minf(d.open + delta * 0.8, 1.0)
-			d.hinge.rotation.y = d.way * smoothstep(0.0, 1.0, d.open)
+	_move_doors(delta, eye)
 	_look_t -= delta
 	if _look_t <= 0.0:
 		_look_t = 0.2
@@ -215,61 +228,152 @@ func _show_all() -> void:
 func _build_door(d: Dictionary) -> void:
 	var w: float = d.w
 	var h: float = level.data.doorHeight
-	# It swings into its room, away from whatever opens it; the exit opens outwards.
-	var room: Dictionary = level.data.rooms.filter(func(r: Dictionary) -> bool: return r.id == d.rooms[0])[0]
-	var inwards := signf(room.r[1] + room.r[3] / 2.0 - d.z) * (-1.0 if d.id == "exit" and level.stairs_at("exit") == null else 1.0)
-	var side := -1.0 if d.x - room.r[0] < room.r[0] + room.r[2] - d.x else 1.0  # hinges by the nearer corner
-	for g: Dictionary in _mission.gadgets:
-		if g.get("door", "") == d.id and g.type in ["keypad", "reader", "lamp"]:
-			side = -signf(g.at[0] - d.x)
+	var plain := Level.is_plain(d.id)
+	var hang := level.hinges(d.id)
+	var side: float = hang.side  # where the hinges are
 	var hinge := Node3D.new()
-	hinge.position = Vector3(d.x + side * w / 2.0, 0, d.z)
+	hinge.position = Vector3(hang.hinge.x, 0, hang.hinge.y)
 	add_child(hinge)
-	var steel := Shapes.paint(STEEL if d.id != "exit" else EXIT_STEEL, 0.1)
 	var slab := Node3D.new()
 	slab.position = Vector3(-side * w / 2.0, h / 2.0, 0)
 	hinge.add_child(slab)
-	Shapes.block(slab, Vector3(w - 0.02, h - 0.015, 0.05), steel)
+	Shapes.boxes(slab, [[Vector3(w - 0.02, h - 0.015, 0.05), Vector3.ZERO]], Shapes.paint(WOOD if plain else STEEL if d.id != "exit" else EXIT_STEEL, 0.1))
 	var trim := Shapes.paint(Color(0.55, 0.57, 0.58), 0.3)
+	var free := -side * (w / 2.0 - 0.1)  # the handle is where the hinges aren't
+	var metal := []
 	for z: float in [-1.0, 1.0]:
-		Shapes.block(slab, Vector3(w - 0.12, 0.22, 0.004), trim, Vector3(0, -h / 2.0 + 0.16, z * 0.027))
-		var handle := Vector3(side * (w / 2.0 - 0.1), -0.03, z * 0.05)
-		Shapes.block(slab, Vector3(0.045, 0.16, 0.008), trim, handle - Vector3(0, 0, z * 0.022))
-		Shapes.block(slab, Vector3(0.13, 0.022, 0.018), trim, handle - Vector3(side * 0.045, 0, 0))
+		metal.append([Vector3(w - 0.12, 0.22, 0.004), Vector3(0, -h / 2.0 + 0.16, z * 0.027)])
+		metal.append([Vector3(0.045, 0.16, 0.008), Vector3(free, -0.03, z * 0.028)])
+		metal.append([Vector3(0.02, 0.02, 0.05), Vector3(free, -0.03, z * 0.05)])
+		metal.append([Vector3(0.14, 0.024, 0.02), Vector3(free + side * 0.05, -0.03, z * 0.075)])
 		if d.has("color"):
 			Shapes.block(slab, Vector3(w - 0.02, 0.09, 0.004), Shapes.paint(CARD_COLORS[d.color], 0.1, 0.25), Vector3(0, 0.42, z * 0.027))
-	var turn := 1.62 * inwards * side
-	_doors[d.id] = {"id": d.id, "hinge": hinge, "open": 0.0, "way": turn, "lamps": [], "room": d.rooms[0]}
-	_light(hinge, Vector3(d.x, 1.2, d.z - inwards * 0.6))
-	if d.id == "entry":  # from the stairs; it isn't locked
-		var from := -inwards
-		var plate := _use(slab, "entry.open", "Push", Vector3(side * (w / 2.0 - 0.2), 0.2, from * 0.031), Vector2(0.24, 0.24), _open.bind("entry"))
-		plate.rotation.y = 0.0 if from > 0.0 else PI
-		plate.text_size(110).paint(Color(0.1, 0.62, 0.32), Color.WHITE)
+	Shapes.boxes(slab, metal, trim)
+	_doors[d.id] = {"id": d.id, "hinge": hinge, "goal": -1.0, "held": 0.0, "lamps": [], "room": d.rooms[0], "handle": null}
+	_light(hinge, Vector3(d.x, 1.2, d.z - hang.into * 0.6))
+	var handle := _hold(slab, d.id + ".handle", Vector3(free + side * 0.03, -0.03, 0), Vector3(0.2, 0.1, 0.22))
+	_doors[d.id].handle = handle
+	handle.on_take = func(hand: Hand) -> void:
+		if _usable(d.id):
+			_doors[d.id].goal = -1.0
+			_doors[d.id].held = _angle_to(d.id, hand.palm) - level.hinges(d.id).angle
+			if level.hinges(d.id).angle == 0.0:
+				sounded.emit("latch")
+		else:
+			handle.drop()
+			_rattle(d.id)
+	handle.on_hold = func(hand: Hand, _delta: float) -> void:
+		var pull := _angle_to(d.id, hand.palm) - float(_doors[d.id].held)
+		if pull < -1.0:  # all the way round
+			pull = TAU
+		_swing_door(d.id, clampf(pull, 0.0, hang.wide))
+		if handle.away(hand.palm) > 0.5:  # it slipped away
+			handle.drop()
+	handle.on_drop = func(_hand: Hand) -> void:
+		if _usable(d.id) and level.hinges(d.id).angle < 0.2:
+			swing_to(d.id, 0.0)
+	handle.on_far = func(_hand: Hand) -> void:
+		if _usable(d.id):
+			use_door(d.id)
+		else:
+			_rattle(d.id)
+	handle.glow = func(on: bool) -> void: trim.set_shader_parameter("alight", 0.6 if on else 0.0)
+	if d.id == "entry" or plain:
+		_opened[d.id] = true  # not locked
 
 
-func _open(id: String, at_once := false) -> void:
+func _usable(id: String) -> bool:
+	return _opened.has(id)
+
+
+func _rattle(id: String) -> void:
+	sounded.emit("rattle")
+	said.emit("The way back is locked." if id == "exit" and "open" in steps else "It’s locked.")
+
+
+## How far a door would be open with its handle at a spot.
+func _angle_to(id: String, at: Vector3) -> float:
+	var d := level.hinges(id)
+	var to := Vector2(at.x, at.z) - (d.hinge as Vector2)
+	return angle_difference(0.0, (d.along as Vector2).angle_to(to)) * -d.way
+
+
+func _swing_door(id: String, angle: float) -> void:
+	level.soften(id)
+	level.swing(id, angle)
+	_doors[id].hinge.rotation.y = angle * level.hinges(id).way
+
+
+## Swings by itself until it's this far open.
+func swing_to(id: String, angle: float) -> void:
+	if _doors.has(id):
+		_doors[id].goal = angle
+
+
+## Opens a door, or shuts one that's open.
+func use_door(id: String) -> void:
+	var is_shut: bool = level.hinges(id).angle < Level.PASS and _doors[id].goal <= 0.0
+	sounded.emit("latch" if is_shut else "door")
+	moved_door.emit(_doors[id].hinge.global_position)
+	swing_to(id, level.hinges(id).wide if is_shut else 0.0)
+
+
+## A guard opens a door on its way, or shuts it again.
+func guard_door(id: String, on: bool) -> void:
+	if not _doors.has(id) or not _usable(id) or on == level.is_open(id):
+		return
+	if _doors[id].handle.held_by:
+		_doors[id].handle.drop()
+	if on and _doors[id].goal <= 0.0:
+		heard_door.emit(_doors[id].hinge.global_position)
+	swing_to(id, level.hinges(id).wide if on else 0.0)
+
+
+## Doors that swing by themselves, and ones that someone walks against.
+func _move_doors(delta: float, eye: Vector3) -> void:
+	for id: String in _doors:
+		var d: Dictionary = _doors[id]
+		var l := level.hinges(id)
+		if d.handle.held_by:
+			continue
+		if d.goal < 0.0 and l.soft:
+			level.settle(id, Vector2(eye.x, eye.z), Walker.RADIUS)
+		if d.goal >= 0.0:
+			_swing_door(id, move_toward(l.angle, d.goal, delta * 2.6))
+			if l.angle == d.goal:
+				d.goal = -1.0
+				if l.angle == 0.0:
+					heard_door.emit(d.hinge.global_position)
+		elif l.angle > 0.05 and l.angle < Level.PASS:
+			# A half open door gives way to whoever comes from the side it swings away from.
+			var p := Vector2(eye.x, eye.z)
+			if (p.y - l.hinge.y) * l.into < 0.0 and l.rect.grow(Walker.RADIUS + 0.04).has_point(p):
+				_swing_door(id, minf(l.angle + delta * 2.0, l.wide))
+
+
+## A lock opens. The door stays shut until someone opens it.
+func _unlock(id: String) -> void:
 	if _opened.has(id) or not _doors.has(id):
 		return
 	_opened[id] = true
-	level.set_door(id, false)
-	if at_once:
-		_doors[id].open = 1.0
-		_doors[id].hinge.rotation.y = _doors[id].way
-	else:
-		sounded.emit("door")
+	level.unlock(id)
 	_show_all()
 
 
-## Falls shut, and is locked or has to be pushed again.
+## Falls shut. The door to the stairs down also locks.
 func shut(id: String) -> void:
-	if not _opened.has(id):
+	if not _doors.has(id):
 		return
-	_opened.erase(id)
-	level.set_door(id, true)
-	_doors[id].open = 0.0
-	create_tween().tween_property(_doors[id].hinge, "rotation:y", 0.0, 0.3)
-	sounded.emit("door")
+	if level.hinges(id).angle > 0.0:
+		sounded.emit("door")
+	if _doors[id].handle.held_by:
+		_doors[id].handle.drop()
+	level.swing(id, 0.0)
+	_doors[id].goal = -1.0
+	create_tween().tween_property(_doors[id].hinge, "rotation:y", 0.0, 0.25)
+	if id == "exit":
+		_opened.erase(id)
+		level.set_door(id, true)
 	_show_all()
 
 
@@ -378,7 +482,7 @@ func _throw(g: Dictionary) -> void:
 		sounded.emit("power")
 		_finish(step)
 		if g.about.has("door"):
-			_open(g.about.door)
+			_unlock(g.about.door)
 		_show_all()
 	else:
 		sounded.emit("wrong")
@@ -424,7 +528,7 @@ func _type(g: Dictionary, k: String) -> void:
 	if g.typed.length() == length:
 		if g.typed == g.about.code:
 			_finish(g.about.step)
-			_open(g.about.door)
+			_unlock(g.about.door)
 		else:
 			g.typed = ""
 			sounded.emit("wrong")
@@ -497,6 +601,50 @@ func _hang(color: String) -> void:
 	card.transform = hands[0].badge(hung)
 
 
+func cards() -> Array[String]:
+	var out: Array[String] = []
+	for color: String in _cards:
+		if "card-" + color in steps:
+			out.append(color)
+	return out
+
+
+## Puts a card into a hand: from the bag, or out of a guard's pocket.
+func give_card(color: String, hand: Hand) -> void:
+	if _cards.has(color):
+		var card: Grip = _cards[color].grip
+		if card.held_by:
+			card.drop()
+		card.visible = true
+		card.global_position = hand.pinch_at
+		card.take(hand)
+
+
+# ------------------------------------------------------------------ the master key
+
+## The locked door that a key held here would open: { door, step }, or {}.
+func gate_at(at: Vector3) -> Dictionary:
+	for g in _gadgets:
+		if not g.type in ["keypad", "reader", "lamp"] or not g.about.has("door") or _opened.has(g.about.door):
+			continue
+		var handle: Vector3 = _doors[g.about.door].handle.global_position
+		if g.node.global_position.distance_to(at) > 0.17 and handle.distance_to(at) > 0.15:
+			continue
+		for h in _gadgets:
+			var step: String = h.about.get("step", "")
+			if h.about.get("door", "") == g.about.door and step.begins_with("gate") and not step in steps:
+				return {"door": g.about.door, "step": step}
+	return {}
+
+
+## Opens it without its card, code or fuse.
+func open_by_key(door: String, step: String) -> void:
+	sounded.emit("power")
+	_finish(step)
+	_unlock(door)
+	_show_all()
+
+
 func _build_reader(g: Dictionary) -> void:
 	var at: Node3D = g.node
 	var color: String = g.about.color
@@ -541,10 +689,10 @@ func _read(g: Dictionary, color: String) -> void:
 	else:
 		if door == "exit":
 			steps.append("open")  # the server hears about it once the player is outside
-			said.emit("It’s open. Run!" if level.stairs_at("exit") == null else "It’s open. Take the stairs down.")
+			said.emit("It’s unlocked. Out, quickly!" if level.stairs_at("exit") == null else "It’s unlocked. Take the stairs down.")
 		else:
 			_finish(g.about.step)
-		_open(door)
+		_unlock(door)
 
 
 func _show_reader(g: Dictionary) -> void:

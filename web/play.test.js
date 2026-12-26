@@ -51,9 +51,9 @@ test("a host lets the headset in, starts, and follows the game", async () => {
   assert.match($("options").textContent, /Three floors with one, two and three guards\. Three chances on each floor\./);
   assert.ok($("options").querySelector("button").hidden);
   choose("floors", 1); choose("guards0", 4); choose("limit", 20); choose("patrols", false);
-  assert.deepEqual(options(), { floors: 1, guards: [4], chances: 3, alert: "normal", limit: 20, patrols: false, light: true });
+  assert.deepEqual(options(), { floors: 1, guards: [4], chances: 3, alert: "normal", limit: 20, patrols: false, light: true, roam: false, live: false });
   assert.match($("options").querySelector("summary").textContent, /One floor with four guards\. Three chances\. 20 minutes\./);
-  assert.equal(document.querySelectorAll("#options fieldset:not([hidden])").length, 7);
+  assert.equal(document.querySelectorAll("#options fieldset:not([hidden])").length, 9);
   choose("floors", 3);
   assert.deepEqual(options().guards, [4, 2, 3], "guards on the other floors are remembered");
   $("options").querySelector("button").click();
@@ -73,11 +73,39 @@ test("a host lets the headset in, starts, and follows the game", async () => {
   document.querySelector("[data-sheet=symbols]").click();
   assert.ok(!$("symbols").hidden && $("building").hidden);
 
+  // Notes are kept for this building.
+  document.querySelector("[data-sheet=notes]").click();
+  $("note-text").value = "3 is 7";
+  $("note-text").dispatchEvent(new dom.window.Event("input"));
+  assert.ok(!$("notes").hidden);
+  assert.deepEqual(JSON.parse(localStorage.getItem("sneak-notes")), { text: "3 is 7", strokes: [], building: `${id}:1` });
+  document.querySelector("[data-sheet=symbols]").click();
+
   game.news({ what: "3:power", run: 1 });
   await say({ t: "game", game: game.view(false, false) });
   assert.match($("news").textContent, /power/);
   assert.match($("goal").textContent, /code/);
   assert.ok(!$("symbols").hidden, "news doesn't close a paper");
+  // Hacking: a button for each telephone that can be reached and each lock, one at a time.
+  document.querySelector("[data-sheet=hack]").click();
+  const plan = game.mission.papers.floors[0].plan, phone = plan.phones.find((p) => !plan.doors.some((d) => d.id.startsWith("gate") && d.room === p.room));
+  document.querySelector(`[data-hack=${phone.id}]`).click();
+  assert.deepEqual(sent.pop(), { t: "hack", what: `3:${phone.id}` });
+  assert.ok(game.hack(`3:${phone.id}`) && !game.hack("3:gate1") && !game.hack("3:exit"));
+  await say({ t: "game", game: game.view(false, false) });
+  assert.match($("news").textContent, new RegExp(`Telephone in ${phone.room}: ringing`));
+  assert.ok([...document.querySelectorAll("#hacks button")].every((b) => b.disabled) && /again in 2\d s/.test($("hack-wait").textContent));
+  assert.equal(document.querySelectorAll("#plan .ringing").length, 1);
+  assert.ok(game.news({ what: `fixed:3:${phone.id}`, run: 1 }) && !game.news({ what: `fixed:3:${phone.id}`, run: 1 }));
+  await say({ t: "game", game: game.view(false, false) });
+  assert.match($("news").textContent, /quiet again/);
+  assert.equal(document.querySelectorAll("#plan .ringing").length, 0);
+  await say({ t: "where", floor: 3, at: [[2, 3, 0]] });
+  assert.equal(document.querySelectorAll("#plan .live > g").length, 1);
+  game.news({ what: "3:captive", run: 1 });
+  await say({ t: "game", game: game.view(false, false) });
+  assert.match($("news").textContent, /free/);
+  document.querySelector("[data-sheet=symbols]").click();
   // Every step has news and a goal, and every floor its own papers.
   for (const f of building.floors) {
     const n = f.number, below = building.floors.find((q) => q.number === n - 1);
@@ -98,15 +126,18 @@ test("a host lets the headset in, starts, and follows the game", async () => {
     assert.ok(!$("news").hidden && !$("building").hidden && $("alarm-room").textContent === below.gadgets.find((g) => g.type === "alarm").room);
     assert.equal($("chances").querySelectorAll(".gone").length, 0);
   }
+  assert.equal($("note-text").value, "3 is 7", "they stay from floor to floor");
   for (const what of ["shot", "shot", "shot"]) game.news({ what, run: 1 });
   await say({ t: "game", game: game.view(false) });
   assert.ok(!$("end").hidden && !$("again").hidden);
   assert.match($("end-text").textContent, /on floor 1, with \d+ of its \d+ steps/);
+  assert.match($("score").textContent, /Captives freed1500/);
   assert.equal($("again").previousElementSibling, $("options"), "the next game can be another kind");
   $("again").click();
   const rules = { ...USUAL, chances: 1, limit: 10, patrols: false };
   game.start(dealBuilding(building, rules), Date.now() - 9.5 * 60_000, rules);
   await say({ t: "game", game: game.view(false) });
+  assert.equal($("note-text").value, "", "a new building gets an empty sheet");
   assert.ok($("end").hidden && !$("building").hidden && $("chances").querySelectorAll(".gone").length === 0);
   assert.ok($("chances").children.length === 1 && document.querySelectorAll("#plan .guard").length === 0 && /aren’t on this plan/.test($("rounds").textContent));
   assert.ok($("clock").textContent === "0:30" && $("clock").classList.contains("late"));

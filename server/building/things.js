@@ -1,3 +1,5 @@
+import { phoneSpot } from "./furnish.js";
+
 // What the furniture looks like. Each is drawn in its own space: x to the right, y up,
 // and the front towards +z; `m` is the Mesher. Few, clean shapes, in real colors.
 
@@ -15,12 +17,13 @@ const legs = (m, w, d, h, s, color, dx = 0.05, dz = 0.05) => {
 };
 
 function workplace(m, y, x, z, r) { // a computer and what's left around it
-  const lit = r.chance(0.3), s = r.between(-0.2, 0.2);
+  const shows = r.next(), lit = shows < 0.2, s = r.between(-0.2, 0.2);
   m.turned(x, z, s, () => {
     m.box(-0.11, y, -0.12, 0.11, y + 0.015, 0.06, C.dark);
     m.box(-0.025, y, -0.07, 0.025, y + 0.16, -0.045, C.dark);
     m.box(-0.29, y + 0.11, -0.05, 0.29, y + 0.45, -0.015, C.black);
     m.face([-0.275, y + 0.125, -0.013], [0.55, 0, 0], [0, 0.31, 0], [0, 0, 1], lit ? C.glow : C.screen, { glow: lit ? 0.55 : 0 });
+    if (shows > 0.6) m.screen(0, y + 0.28, -0.0105, shows > 0.88 ? "glitch" : "wallpaper");
     if (lit) for (let i = 0; i < 4; i++) m.face([-0.24, y + 0.38 - i * 0.055, -0.011], [r.between(0.12, 0.4), 0, 0], [0, 0.02, 0], [0, 0, 1], "#d9f2fb", { glow: 0.9 });
   });
   m.turned(x + r.between(-0.04, 0.04), z + 0.2, r.between(-0.12, 0.12), () => {
@@ -29,25 +32,61 @@ function workplace(m, y, x, z, r) { // a computer and what's left around it
   });
   m.box(x + 0.27, y, z + 0.17, x + 0.32, y + 0.022, z + 0.25, C.dark);
 }
-function litter(m, y, w, d, r, n) { // papers, a mug
-  for (let i = 0; i < n; i++) m.turned(r.between(-w / 2 + 0.2, w / 2 - 0.2), r.between(-d / 2 + 0.2, d / 2 - 0.2), r.between(0, 3), () => m.face([-0.1, y + 0.002 + i * 0.001, 0.14], [0.2, 0, 0], [0, 0, -0.28], [0, 1, 0], C.paper));
-  if (r.chance(0.6)) { const x = r.between(-w / 2 + 0.12, w / 2 - 0.12); m.prism(x, y, -d / 2 + 0.16, 0.036, 0.04, 0.095, 8, r.pick(SHIRTS)); }
+// Small things that can be picked up. Each is a thing of its own, see thing() in mesh.js.
+const paper = (m, x, y, z, turn) => m.thing("paper", x, y, z, turn, [0.2, 0.002, 0.28], () => m.face([-0.1, 0.001, 0.14], [0.2, 0, 0], [0, 0, -0.28], [0, 1, 0], C.paper));
+const mug = (m, x, y, z, r) => {
+  const c = r.pick(SHIRTS);
+  m.thing("mug", x, y, z, r.between(0, 6), [0.085, 0.095, 0.085], () => {
+    m.prism(0, 0, 0, 0.036, 0.04, 0.095, 9, c);
+    m.prism(0, 0.0955, 0, 0.034, 0.034, 0.0005, 9, "#3a2a20");
+    m.box(0.036, 0.02, -0.007, 0.062, 0.032, 0.007, c); m.box(0.036, 0.066, -0.007, 0.062, 0.078, 0.007, c); m.box(0.052, 0.03, -0.007, 0.062, 0.068, 0.007, c);
+  });
+};
+const pen = (m, x, y, z, r) => {
+  const c = r.pick([C.blue, C.black, C.red]);
+  m.thing("pen", x, y, z, r.between(0, 6), [0.14, 0.01, 0.012], () => { m.box(-0.07, 0, -0.005, 0.035, 0.01, 0.005, c); m.box(0.035, 0, -0.0055, 0.068, 0.0105, 0.0055, C.white); m.box(-0.02, 0.0095, -0.002, 0.03, 0.013, 0.002, C.chrome); });
+};
+const stapler = (m, x, y, z, r) => {
+  const c = r.pick([C.black, C.red, C.teal]);
+  m.thing("stapler", x, y, z, r.between(0, 6), [0.15, 0.055, 0.04], () => { m.box(-0.075, 0, -0.018, 0.075, 0.012, 0.018, C.dark); m.slab([-0.075, 0.014, 0.016], [0.07, 0.014, 0.016], [0.07, 0.05, 0.013], [-0.075, 0.032, 0.013], 0.03, c); });
+};
+const can = (m, x, y, z, r) => {
+  const c = r.pick([C.red, C.teal, C.mustard]);
+  m.thing("can", x, y, z, r.between(0, 6), [0.066, 0.12, 0.066], () => { m.prism(0, 0, 0, 0.028, 0.033, 0.008, 9, C.chrome); m.prism(0, 0.008, 0, 0.033, 0.033, 0.1, 9, c); m.prism(0, 0.108, 0, 0.033, 0.027, 0.012, 9, C.chrome); });
+};
+function litter(m, y, w, d, r, n) { // papers, a mug, pens, and whatever else
+  for (let i = 0; i < n; i++) paper(m, r.between(-w / 2 + 0.2, w / 2 - 0.2), y + 0.001 + i * 0.001, r.between(-d / 2 + 0.2, d / 2 - 0.2), r.between(0, 3));
+  if (r.chance(0.6)) mug(m, r.between(-w / 2 + 0.12, w / 2 - 0.12), y, -d / 2 + 0.16, r);
+  for (let i = r.int(3); i > 0; i--) pen(m, r.between(-w / 2 + 0.15, w / 2 - 0.15), y + 0.004, r.between(0, d / 2 - 0.08), r);
+  if (r.chance(0.35)) stapler(m, r.between(-w / 2 + 0.15, w / 2 - 0.15), y, r.between(-0.05, d / 2 - 0.1), r);
+  if (r.chance(0.3)) can(m, r.between(-w / 2 + 0.15, w / 2 - 0.15), y, -d / 2 + 0.3, r);
+}
+function phone(m, it) {
+  const [x, y, z] = phoneSpot(it);
+  m.at0(x, z, () => {
+    m.slab([-0.11, y, 0.1], [0.11, y, 0.1], [0.11, y + 0.055, -0.09], [-0.11, y + 0.055, -0.09], 0.02, C.black);
+    m.box(-0.11, y, -0.09, 0.11, y + 0.03, 0.08, C.black);
+    m.box(-0.1, y + 0.05, -0.085, -0.055, y + 0.078, 0.08, C.dark);
+    for (let i = 0; i < 9; i++) m.box(-0.02 + (i % 3) * 0.035, y + 0.03, -0.02 + Math.floor(i / 3) * 0.032, 0.005 + (i % 3) * 0.035, y + 0.044 - Math.floor(i / 3) * 0.006, 0.0 + Math.floor(i / 3) * 0.032, "#83888d");
+  });
 }
 
-function carton(m, x, y, z, w, h, d, r) {
-  m.turned(x, z, r.between(-0.1, 0.1), () => {
-    const c = r.pick([C.card, C.card2, C.card]);
-    m.bevel(-w / 2, y, -d / 2, w / 2, y + h, d / 2, c, 0.006);
-    m.face([-0.03, y + h + 0.001, d / 2], [0.06, 0, 0], [0, 0, -d], [0, 1, 0], C.tape);
-    m.face([-0.03, y + h * 0.72, d / 2 + 0.001], [0.06, 0, 0], [0, h * 0.28, 0], [0, 0, 1], C.tape);
-    if (r.chance(0.6)) m.face([w * 0.1, y + h * 0.18, d / 2 + 0.001], [w * 0.28, 0, 0], [0, h * 0.25, 0], [0, 0, 1], C.paper);
-  });
+function carton(m, x, y, z, w, h, d, r, loose = false) {
+  const turn = r.between(-0.1, 0.1), c = r.pick([C.card, C.card2, C.card]), label = r.chance(0.6);
+  const draw = () => {
+    m.bevel(-w / 2, 0, -d / 2, w / 2, h, d / 2, c, 0.006);
+    m.face([-0.03, h + 0.001, d / 2], [0.06, 0, 0], [0, 0, -d], [0, 1, 0], C.tape);
+    m.face([-0.03, h * 0.72, d / 2 + 0.001], [0.06, 0, 0], [0, h * 0.28, 0], [0, 0, 1], C.tape);
+    if (label) m.face([w * 0.1, h * 0.18, d / 2 + 0.001], [w * 0.28, 0, 0], [0, h * 0.25, 0], [0, 0, 1], C.paper);
+  };
+  if (loose) m.thing("carton", x, y, z, turn, [w, h, d], draw); else m.up(y, () => m.turned(x, z, turn, draw));
 }
 
 function handle(m, x, y, z, w = 0.12) { m.box(x - w / 2, y, z, x + w / 2, y + 0.018, z + 0.022, C.chrome); }
 
 const DRAW = {
-  desk(m, { w, d, h, card }, r) {
+  desk(m, it, r) {
+    const { w, d, h, card, pc } = it;
     const top = r.pick([C.oak, C.oak, C.walnut, C.white]);
     m.bevel(-w / 2, h - 0.035, -d / 2, w / 2, h, d / 2, top, 0.006, 0.4);
     m.box(-w / 2 + 0.02, 0, -d / 2 + 0.03, -w / 2 + 0.05, h - 0.035, d / 2 - 0.04, C.dark);
@@ -55,9 +94,9 @@ const DRAW = {
     const s = w / 2 - 0.43;
     m.box(s, 0.02, -d / 2 + 0.05, w / 2 - 0.02, h - 0.035, d / 2 - 0.06, C.putty);
     for (let i = 0; i < 3; i++) { m.box(s + 0.01, 0.05 + i * 0.215, d / 2 - 0.06, w / 2 - 0.03, 0.05 + i * 0.215 + 0.2, d / 2 - 0.045, "#c0b8a7"); handle(m, s + 0.2, 0.16 + i * 0.215, d / 2 - 0.045); }
-    if (r.chance(0.85)) workplace(m, h, r.between(-0.12, 0.02), -d / 2 + 0.24, r);
-    if (!card) litter(m, h, w, d, r, r.int(4));
-    if (r.chance(0.3)) { m.box(-w / 2 + 0.08, h, -d / 2 + 0.08, -w / 2 + 0.3, h + 0.05, -d / 2 + 0.38, C.black); m.box(-w / 2 + 0.09, h + 0.05, -d / 2 + 0.1, -w / 2 + 0.29, h + 0.085, -d / 2 + 0.15, C.black); }
+    if (!pc && r.chance(0.85)) workplace(m, h, r.between(-0.08, 0.05), -d / 2 + 0.24, r); // the headset makes the one that works
+    if (!card && !pc) litter(m, h, w, d, r, r.int(4));
+    if (it.phone) phone(m, it);
   },
   chair(m, _, r) {
     const c = r.pick([C.seat, C.seat, C.fabric, C.fabric2]);
@@ -72,7 +111,7 @@ const DRAW = {
     m.bevel(-w / 2, h - 0.035, -d / 2, w / 2, h, d / 2, r.pick([C.oak, C.white, C.walnut]), 0.008, 0.4);
     legs(m, w, d, h - 0.035, 0.022, C.dark, 0.07, 0.07);
     if (!card) litter(m, h, w, d, r, r.int(5));
-    m.prism(w * 0.2, h, -d * 0.18, 0.036, 0.04, 0.095, 8, r.pick(SHIRTS));
+    mug(m, w * 0.2, h, -d * 0.18, r);
   },
   bench(m, { w, d, h }, r) {
     m.bevel(-w / 2, h - 0.05, -d / 2, w / 2, h, d / 2, "#8d7351", 0.006, 0.4);
@@ -112,7 +151,7 @@ const DRAW = {
         m.face([(x0 + x1) / 2 - 0.045, y1 - 0.05, d / 2 + out + 0.001], [0.09, 0, 0], [0, 0.032, 0], [0, 0, 1], C.paper);
       }
     }
-    if (r.chance(0.6)) carton(m, r.between(-w / 2 + 0.2, w / 2 - 0.2), h, -0.02, 0.32, 0.22, 0.32, r);
+    if (r.chance(0.6)) carton(m, r.between(-w / 2 + 0.2, w / 2 - 0.2), h, -0.02, 0.32, 0.22, 0.32, r, true);
   },
   cabinet(m, { w, d, h }, r) {
     const c = r.pick([C.oak, C.walnut, C.white]);
@@ -177,7 +216,53 @@ const DRAW = {
     m.prism(w * 0.32, h, 0, 0.03, 0.045, 0.035, 8, C.mustard);
     m.turned(-w * 0.2, 0, 0.2, () => m.box(-0.11, h, -0.15, 0.11, h + 0.02, 0.15, C.paper));
   },
-  cubicle(m, { w, d, card }, r) {
+  // Where a guard sits.
+  seat(m) {
+    legs(m, 0.46, 0.46, 0.44, 0.014, C.dark, 0.03, 0.03);
+    m.bevel(-0.24, 0.44, -0.23, 0.24, 0.49, 0.24, C.fabric2, 0.015);
+    m.slab([-0.22, 0.6, -0.2], [0.22, 0.6, -0.2], [0.21, 0.92, -0.26], [-0.21, 0.92, -0.26], 0.03, C.fabric2);
+    for (const s of [-1, 1]) m.box(s * 0.2 - 0.014, 0.44, -0.235, s * 0.2 + 0.014, 0.75, -0.21, C.dark);
+  },
+  // And where they keep someone.
+  captive(m) {
+    legs(m, 0.44, 0.44, 0.44, 0.02, C.oak, 0.03, 0.03);
+    m.bevel(-0.23, 0.44, -0.22, 0.23, 0.48, 0.23, C.oak, 0.01);
+    for (const s of [-1, 1]) m.box(s * 0.2 - 0.02, 0.44, -0.225, s * 0.2 + 0.02, 0.98, -0.19, C.oak);
+    for (const y of [0.6, 0.74, 0.88]) m.box(-0.19, y, -0.215, 0.19, y + 0.07, -0.2, C.oak);
+  },
+  stalls(m, { w, d }, r) {
+    const n = Math.round(w / 0.95), c = r.pick(["#7d8f8a", "#8b8f9a", "#94877a"]);
+    m.face([-w / 2, 0.002, d / 2 + 0.1], [w, 0, 0], [0, 0, -d - 0.08], [0, 1, 0], "#a7aaa6", { size: 0.45 });
+    for (let i = 0; i <= n; i++) {
+      const x = -w / 2 + i * 0.95;
+      m.box(x, 0.12, -d / 2, x + 0.04, 2, d / 2, c, 0.6); m.box(x, 0, d / 2 - 0.05, x + 0.04, 0.12, d / 2 - 0.01, C.chrome);
+      if (i === n) break;
+      m.box(x + 0.04, 0.12, d / 2 - 0.04, x + 0.3, 2, d / 2, c, 0.6);
+      const door = r.between(1.15, 1.75); // they stand open, inwards
+      m.turned(x + 0.93, d / 2 - 0.03, 0, () => m.slab([0, 0.15, 0], [-Math.cos(door) * 0.6, 0.15, -Math.sin(door) * 0.6], [-Math.cos(door) * 0.6, 1.95, -Math.sin(door) * 0.6], [0, 1.95, 0], 0.025, c));
+      const mid = x + 0.5, z = -d / 2;
+      m.bevel(mid - 0.19, 0.42, z, mid + 0.19, 0.8, z + 0.17, C.white, 0.015); m.box(mid + 0.06, 0.8, z + 0.05, mid + 0.12, 0.815, z + 0.1, C.chrome);
+      m.prism(mid, 0, z + 0.36, 0.12, 0.2, 0.4, 10, C.white); m.prism(mid, 0.4, z + 0.36, 0.205, 0.205, 0.025, 10, "#c9c7bf"); m.prism(mid, 0.426, z + 0.38, 0.12, 0.12, 0.001, 10, "#5f7f8a");
+      m.prism(x + 0.12, 0.72, z + 0.45, 0.055, 0.055, 0.1, 9, C.paper);
+    }
+  },
+  sinks(m, { w, d, h }, r) {
+    m.bevel(-w / 2, h - 0.06, -d / 2, w / 2, h, d / 2, "#c9ccca", 0.012, 0.4);
+    m.box(-w / 2 + 0.04, h - 0.3, -d / 2, w / 2 - 0.04, h - 0.06, d / 2 - 0.06, "#8d9290", 0.5);
+    for (const s of [-1, 1]) m.box(s * (w / 2 - 0.06) - 0.03, 0, -d / 2 + 0.04, s * (w / 2 - 0.06) + 0.03, h - 0.3, d / 2 - 0.12, C.steel);
+    const n = Math.max(1, Math.round(w / 0.75));
+    for (let i = 0; i < n; i++) {
+      const x = -w / 2 + ((i + 0.5) * w) / n;
+      m.prism(x, h, 0.04, 0.17, 0.17, 0.004, 12, C.white); m.prism(x, h + 0.004, 0.04, 0.14, 0.14, 0.0005, 12, "#7f8a8c");
+      m.box(x - 0.012, h, -0.2, x + 0.012, h + 0.13, -0.176, C.chrome); m.box(x - 0.012, h + 0.11, -0.19, x + 0.012, h + 0.13, -0.05, C.chrome);
+      m.box(x + 0.22, h, -0.19, x + 0.28, h + 0.14, -0.13, r.pick([C.mustard, C.teal]));
+    }
+    m.box(-w / 2 + 0.02, 1.12, -d / 2, w / 2 - 0.02, 1.92, -d / 2 + 0.012, C.chrome);
+    m.face([-w / 2 + 0.04, 1.14, -d / 2 + 0.013], [w - 0.08, 0, 0], [0, 0.76, 0], [0, 0, 1], "#93a7ae", { size: 0.4, glow: 0.12 });
+    m.poly([[-w * 0.25, 1.14, -d / 2 + 0.014], [-w * 0.1, 1.14, -d / 2 + 0.014], [w * 0.12, 1.9, -d / 2 + 0.014], [-w * 0.03, 1.9, -d / 2 + 0.014]], [0, 0, 1], "#b9cad0", 0.12);
+  },
+  cubicle(m, it, r) {
+    const { w, d, card } = it;
     // The desk is 0.7 deep, with a low wall behind it and one at its side.
     const x0 = -w / 2, z0 = -d / 2, c = r.pick([C.fabric, C.fabric, "#66716a"]);
     for (const [a, b, e, f] of [[x0, z0, w / 2, z0 + 0.06], [x0, z0 + 0.06, x0 + 0.06, d / 2]]) { m.box(a, 0.06, b, e, 1.31, f, c, 0.45); m.box(a, 1.31, b, e, 1.35, f, C.chrome); m.box(a, 0, b, e, 0.06, f, C.dark); }
@@ -188,6 +273,7 @@ const DRAW = {
     if (r.chance(0.8)) workplace(m, 0.74, -0.15, z0 + 0.32, r);
     for (let i = 0; i < 4; i++) if (r.chance(0.7)) { const x = r.between(x0 + 0.2, w / 2 - 0.5), y = r.between(0.98, 1.15); m.face([x, y, z0 + 0.062 + i * 0.001], [0.12, r.between(-0.01, 0.01), 0], [0, 0.13, 0], [0, 0, 1], r.pick([C.paper, C.mustard, C.paper, "#a9c4a0"])); }
     if (!card) m.at0(0, z0 + 0.41, () => litter(m, 0.74, w * 0.7, 0.6, r, r.int(3)));
+    if (it.phone) phone(m, it);
   },
   plant(m, _, r) {
     m.prism(0, 0, 0, 0.15, 0.2, 0.36, 9, r.pick([C.clay, C.white, C.dark]));
@@ -206,7 +292,7 @@ const DRAW = {
     for (let i = 0; i < n; i++) for (let j = 0, y = 0; j < 3 && y < h - 0.12; j++) {
       const t = j === 2 ? h - y : Math.min(h - y, r.between(0.3, 0.42));
       if (j === 2 && i > 0 && r.chance(0.4)) break;
-      carton(m, -w / 2 + dw * (i + 0.5), y, 0, dw - 0.05, t, d - 0.08, r);
+      carton(m, -w / 2 + dw * (i + 0.5), y, 0, dw - 0.05, t, d - 0.08, r, true);
       y += t;
     }
   },
@@ -237,6 +323,12 @@ function leaves(m, x, y, z, size, n, r) {
   }
 }
 
+// Furniture that moves as a whole: how much room it takes, and up to where one may see over it.
+const WHOLE = { chair: () => [0.54, 1.02, 0.56], files: (i) => [i.w, i.h, i.d], cabinet: (i) => [i.w, i.h, i.d], bin: (i) => [0.3, i.h, 0.3], plant: () => [0.42, 0.4, 0.42], cooler: (i) => [i.w, i.h, i.d] };
+
 export function drawThing(m, item, r) {
-  m.at0(item.x, item.z, () => DRAW[item.k]?.(m, item, r), (item.turn * Math.PI) / 180);
+  const turn = (item.turn * Math.PI) / 180, draw = () => DRAW[item.k]?.(m, item, r);
+  if (WHOLE[item.k]) m.thing(item.k, item.x, 0, item.z, turn, WHOLE[item.k](item), draw);
+  else m.at0(item.x, item.z, draw, turn);
 }
+export const scrap = paper;

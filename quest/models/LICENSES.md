@@ -28,3 +28,8 @@
 
 - `guard.glb`: [SWAT](https://poly.pizza/m/Btfn3G5Xv4) by Quaternius, in the public domain
   ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
+- `captive.glb`: [Business Man](https://poly.pizza/m/JFrLIKqvCH) by Quaternius, in the public domain
+  ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)).
+
+`guard_thin.res` and `guard_heavy.res` are the same guard in other builds, made by `tools/make-guards.gd`.

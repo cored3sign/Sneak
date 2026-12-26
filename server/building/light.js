@@ -14,8 +14,9 @@ const RAYS = Array.from({ length: 18 }, (_, i) => {
 
 export class Light {
   // boxes: [x0,y0,z0,x1,y1,z1]; lamps: { at, u, v, n, color, power }
-  constructor(boxes, lamps, [W, D], height) {
-    Object.assign(this, { W, D, height });
+  // zoneAt(x, z) gives the number of the zone there; lamps have a `zone` too.
+  constructor(boxes, lamps, [W, D], height, zoneAt = () => -1) {
+    Object.assign(this, { W, D, height, zoneAt });
     this.nx = Math.ceil(W) + 2;
     this.nz = Math.ceil(D) + 2;
     this.near = Array.from({ length: this.nx * this.nz }, (_, i) => {
@@ -34,19 +35,20 @@ export class Light {
   }
 
   // What the floor throws back up: lit by lamps alone, and spread out.
+  // The last of the four numbers is how bright the part is that comes from the zone's own lamps.
   bounceAt(x, z) {
     if (!this.bounce) {
       const { nx, nz } = this, raw = [];
-      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) raw.push(this.lampsAt(i - 0.5, 0.9, j - 0.5, [0, 1, 0], 0, null));
+      for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) raw.push(this.lampsAt(i - 0.5, 0.9, j - 0.5, [0, 1, 0], false, this.zoneAt(i - 0.5, j - 0.5)));
       this.bounce = raw.map((_, k) => {
-        const i = k % nx, j = Math.floor(k / nx), sum = [0, 0, 0];
+        const i = k % nx, j = Math.floor(k / nx), sum = [0, 0, 0, 0];
         let all = 0;
         for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
           if (i + a < 0 || i + a >= nx || j + b < 0 || j + b >= nz) continue;
           if (this.boxes.some((q) => q[4] > 2.5 && crosses(q, i - 0.5, 1.5, j - 0.5, i + a - 0.5, 1.5, j + b - 0.5))) continue; // not through walls
           const w = a || b ? 0.6 : 1, l = raw[(j + b) * nx + i + a];
           all += w;
-          for (let c = 0; c < 3; c++) sum[c] += l[c] * w;
+          for (let c = 0; c < 4; c++) sum[c] += l[c] * w;
         }
         return sum.map((v) => (all ? v / all : 0));
       });
@@ -79,15 +81,17 @@ export class Light {
     return sum / all;
   }
 
-  // Light arriving at a point facing n (null: from anywhere), in linear RGB. Furniture
+  // Light arriving at a point facing n (null: from anywhere), in linear RGB, and the share
+  // of it, 0 to 1, that comes from the lamps of `zone`. Furniture
   // is `own`: it stands inside its own box, which mustn't shade it.
-  at(x, y, z, n, own = false) {
-    const ao = n ? this.open(x, y, z, n, own) : 0.85, up = n ? 0.5 - 0.5 * n[1] : 0.5, back = this.bounceAt(x, z), direct = this.lampsAt(x, y, z, n, ao, own);
-    return direct.map((v, c) => v + AMBIENT[c] * ao * (n ? 0.85 + 0.15 * n[1] : 1) + back[c] * ao * (0.1 + 0.3 * up));
+  at(x, y, z, n, own = false, zone = -1) {
+    const ao = n ? this.open(x, y, z, n, own) : 0.85, up = n ? 0.5 - 0.5 * n[1] : 0.5, back = this.bounceAt(x, z), direct = this.lampsAt(x, y, z, n, own, zone);
+    const k = ao * (0.1 + 0.3 * up), all = [0, 1, 2].map((c) => direct[c] + AMBIENT[c] * ao * (n ? 0.85 + 0.15 * n[1] : 1) + back[c] * k);
+    return [...all, zone < 0 ? 0 : Math.min((direct[3] + back[3] * k) / bright(all), 1)];
   }
 
-  lampsAt(x, y, z, n, ao, own) {
-    const out = [0, 0, 0];
+  lampsAt(x, y, z, n, own, zone) {
+    const out = [0, 0, 0, 0];
     for (const l of this.byCell[this.cell(x, z)]) {
       let got = 0;
       const boxes = own ? l.boxes.filter((b) => !holds(b, x, y, z)) : l.boxes;
@@ -103,11 +107,13 @@ export class Light {
         if (!boxes.some((b) => crosses(b, x, y, z, lx, ly, lz))) got += w;
       }
       for (let c = 0; c < 3; c++) out[c] += (got / 4) * l.power * l.color[c];
+      if (l.zone === zone) out[3] += (got / 4) * l.power * bright(l.color);
     }
     return out;
   }
 }
 
+const bright = ([r, g, b]) => 0.3 * r + 0.59 * g + 0.11 * b;
 const holds = (b, x, y, z) => x > b[0] - 0.045 && x < b[3] + 0.045 && y > b[1] - 0.045 && y < b[4] + 0.045 && z > b[2] - 0.045 && z < b[5] + 0.045;
 
 function hit(b, x, y, z, d, most) {

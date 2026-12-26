@@ -1,6 +1,6 @@
 {
   "name": "sneak",
-  "version": "0.4.0",
+  "version": "0.8.0",
   "private": true,
   "license": "MIT",
   "description": "Co-op escape game: one player sneaks out in VR while the others guide them from blueprints on their phones.",

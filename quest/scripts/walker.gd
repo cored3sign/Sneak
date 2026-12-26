@@ -1,30 +1,40 @@
 class_name Walker
 extends RefCounted
 ## Moves the player: the left stick walks, the right stick turns in steps (and jumps,
-## see teleporter.gd), A or X crouches. Real steps and real crouching count too. Walls push back.
+## see teleporter.gd). Real steps count too. Walls push back. Crouching is real: whoever
+## lowers their head enough moves slowly, but without a sound.
 
 const RADIUS := 0.22
 const FAST := 1.9  # metres a second, with the stick all the way
 const CROUCHED := 0.95
 const TURN := deg_to_rad(45.0)
-const DROP := 0.6  # how far the button lowers the player
-const LOW := 1.25  # eyes below this count as crouched
+const LOW := 0.78  # eyes below this part of their usual height count as crouched
 const STRIDE := 0.75
 
-var crouching := false  # by button
+var stature := 1.6  # how high the eyes are when standing, or when sitting for who plays seated
+var low := false  # crouched
 var speed := 0.0  # from the stick
 var noise := 0.0  # metres one can be heard from, right now
 var stepped := false  # a foot came down this frame
 var ground := 0.0  # height of what the player stands on; only stairs aren't at 0
 var stairs: Stairs  # the ones the player is on
 
-var _drop := 0.0
 var _turned := true
 var _since := 0.0
 
 
-func is_low(camera: Node3D) -> bool:
-	return camera.global_position.y - ground < LOW
+## Takes the player's height as it is now for standing.
+func measure(camera: Node3D) -> void:
+	stature = clampf(camera.global_position.y - ground, 0.9, 2.1)
+	low = false
+
+
+## It takes a little more to stand up again than to crouch, so that it doesn't flicker.
+func _feel_height(delta: float, camera: Node3D) -> void:
+	var now := camera.global_position.y - ground
+	if now > stature:  # they weren't standing up straight before
+		stature = minf(move_toward(stature, now, delta * 0.6), 2.1)
+	low = now < stature * (LOW + (0.04 if low else 0.0))
 
 
 ## Goes to a spot, or as near as walls, shut doors and stairs allow.
@@ -73,10 +83,8 @@ func land(level: Level, here: Vector2, to: Vector2) -> Dictionary:
 
 ## Moves `origin` for one frame.
 func update(delta: float, origin: Node3D, camera: Node3D, left: Vector2, right: Vector2, level: Level) -> void:
-	# Crouching by button
-	var want := DROP if crouching else 0.0
-	_drop = move_toward(_drop, want, delta * 2.4)
-	origin.position.y = ground - _drop
+	origin.position.y = ground
+	_feel_height(delta, camera)
 
 	# Turning, around the head
 	if absf(right.x) < 0.35:
@@ -87,7 +95,6 @@ func update(delta: float, origin: Node3D, camera: Node3D, left: Vector2, right: 
 		origin.global_transform = Transform3D(Basis(), pivot) * Transform3D(Basis(Vector3.UP, -signf(right.x) * TURN), Vector3.ZERO) * Transform3D(Basis(), -pivot) * origin.global_transform
 
 	# Walking, the way the head looks
-	var low := is_low(camera)
 	var push := left if left.length() > 0.2 else Vector2.ZERO
 	push = push.limit_length(1.0)
 	speed = push.length() * (CROUCHED if low else FAST)
@@ -97,9 +104,11 @@ func update(delta: float, origin: Node3D, camera: Node3D, left: Vector2, right: 
 	ahead = Vector3(ahead.x, 0, ahead.z).normalized()
 	var by := (ahead * push.y + ahead.cross(Vector3.UP) * push.x) * (speed / maxf(push.length(), 0.001)) * delta
 	var at := Vector2(camera.global_position.x, camera.global_position.z)
+	if stairs == null:
+		level.shove(at + Vector2(by.x, by.z), RADIUS, delta)
 	var to := go(level, at + Vector2(by.x, by.z))
 	origin.global_position += Vector3(to.x - at.x, 0, to.y - at.y)
-	origin.position.y = ground - _drop
+	origin.position.y = ground
 
 	# Footsteps: quiet when slow, silent when low
 	noise = 0.0

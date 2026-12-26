@@ -47,6 +47,34 @@ static func block(parent: Node3D, size: Vector3, material: Material, at := Vecto
 	return put(parent, st.commit(), material, at)
 
 
+## Many boxes as one mesh, which is quicker to draw: [[size, at, turn?, color?], ...]
+static func boxes(parent: Node3D, list: Array, material: Material) -> MeshInstance3D:
+	return put(parent, boxes_mesh(list), material)
+
+
+static func boxes_mesh(list: Array) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for b: Array in list:
+		var turn := Basis.from_euler(b[2]) if b.size() > 2 else Basis()
+		var h: Vector3 = b[0] / 2.0
+		if b.size() > 3:
+			st.set_color(b[3])
+		for axis in 3:
+			for way: float in [-1.0, 1.0]:
+				var n := Vector3.ZERO
+				n[axis] = way
+				var u := Vector3.ZERO
+				u[(axis + 1) % 3] = 1.0
+				var v := n.cross(u)
+				var c := []
+				for k: Array in [[-1, -1], [1, -1], [1, 1], [-1, 1]]:
+					c.append(turn * ((n + u * k[0] + v * k[1]) * h) + b[1])
+				for i in [0, 2, 1, 0, 3, 2]:
+					st.add_vertex(c[i])
+	return st.commit()
+
+
 static func tube(parent: Node3D, r0: float, r1: float, length: float, sides: int, material: Material, at := Vector3.ZERO) -> MeshInstance3D:
 	var mesh := CylinderMesh.new()
 	mesh.bottom_radius = r0

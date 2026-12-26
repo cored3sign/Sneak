@@ -11,6 +11,11 @@ func setup(mesh: Mesh) -> Stairwell:
 	_walls.mesh = mesh
 	var material := ShaderMaterial.new()
 	material.shader = preload("res://shaders/building.gdshader")
+	material.set_shader_parameter("grain", preload("res://textures/grain.png"))
+	var hard := PackedFloat32Array()
+	hard.resize(Building.ZONES)
+	hard.fill(1.0)
+	material.set_shader_parameter("hard", hard)  # concrete, and no lamps to shine in it
 	_walls.material_override = material
 	add_child(_walls)
 	add_child(_extra)

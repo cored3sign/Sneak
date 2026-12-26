@@ -139,7 +139,8 @@ func shoot() -> void:
 	for r in p._gadgets.filter(func(g: Dictionary) -> bool: return g.type == "reader").slice(0, 1):
 		look(r.node.global_transform * Vector3(-0.7, 0.35, 1.6), r.node.global_transform * Vector3(-0.5, -0.05, 0), 80)
 		await snap("reader")
-		p._open(r.about.door, true)
+		p._unlock(r.about.door)
+		p._swing_door(r.about.door, p.level.hinges(r.about.door).wide * 0.7)
 		await snap("reader-open")
 
 	# A guard
@@ -158,12 +159,17 @@ func shoot() -> void:
 	g._draw_fan(g.position)
 	look(a + way * 0.3 + Vector3(0, 1.6, 0), g.position + Vector3(0, 1.1, 0), 75)
 	g._moves.advance(0.45)
+	game.hud.visible = true
+	game.hud.hear(1.8, 0.55)
+	game.hud.update(0.0, true)
 	await snap("corridor")
+	game.hud.visible = false
 	g.mode = Guard.Mode.AIM
 	g._moving = 0.0
 	g.position = a + way * 2.6
 	g.facing = g._toward(Vector2(a.x, a.z))
 	g._animate(0.1)
+	g._arms.raised = 1.0
 	g._moves.advance(0.8)
 	look(a + way * 0.3 + Vector3(0, 1.6, 0), g.position + Vector3(0, 1.25, 0), 60)
 	await snap("aim")
@@ -171,11 +177,11 @@ func shoot() -> void:
 	await snap("gun")
 	# The stairs down: the landing, the flight, and the next floor's landing
 	var well: Stairs = game.level.stairs_at("exit")
-	p.level.set_door("exit", false)
 	var eye_at := func(u: float, v: float, y: float) -> Vector3:
 		var q := well.world(Vector2(u, v))
 		return Vector3(q.x, y, q.y)
-	p._open("exit", true)
+	p._unlock("exit")
+	p._swing_door("exit", p.level.hinges("exit").wide)
 	look(eye_at.call(0, -1.6, 1.6), eye_at.call(-0.15, 3, 0.7), 80)
 	await snap("stairs-door")
 	look(eye_at.call(-0.5, 0.5, 1.6), eye_at.call(-0.7, 3.5, -0.9), 85)

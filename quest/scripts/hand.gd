@@ -7,8 +7,6 @@ extends Node3D
 ## The tip of the index finger pokes, thumb and index pinch, and the whole hand grabs.
 ## The model is WebXR's generic hand (see models/LICENSES.md), with 25 joints.
 
-signal crouch_pressed  # A or X
-
 const FINGERS := ["thumb", "index-finger", "middle-finger", "ring-finger", "pinky-finger"]
 const PARTS := ["metacarpal", "phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"]
 ## How far each joint bends in a fist, in radians.
@@ -64,9 +62,6 @@ func setup(which: String) -> Hand:
 	name = which.capitalize() + "Hand"
 	aim.tracker = StringName(which + "_hand")
 	aim.pose = &"aim"
-	aim.button_pressed.connect(func(button: String) -> void:
-		if button == "ax_button":
-			crouch_pressed.emit())
 	add_child(aim)
 	_build()
 	return self
@@ -149,9 +144,14 @@ func _bend(delta: float) -> void:
 		thumb = 0.0
 	var others := 0.22 + 0.78 * fist
 	var want := [thumb, maxf(index, 0.0), others, others * 1.02, others * 1.04]
+	var moved := false
 	for i in 5:
-		curls[i] = lerpf(curls[i], want[i], minf(delta * 22.0, 1.0)) if delta < 0.5 else want[i]
-	_set_pose()
+		var next: float = lerpf(curls[i], want[i], minf(delta * 22.0, 1.0)) if delta < 0.5 else want[i]
+		moved = moved or absf(next - curls[i]) > 0.0005
+		if absf(next - curls[i]) > 0.0005 or delta >= 0.5:
+			curls[i] = next
+	if moved:
+		_set_pose()
 
 
 func _set_pose() -> void:

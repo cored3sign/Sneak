@@ -7,7 +7,8 @@ signal pressed(value: String)
 
 const BLUE := Color(0.05, 0.3, 0.72)
 
-static var all: Array[RayButton] = []  # every button in the scene, for pointing
+static var all: Array[RayButton] = []  # every button in the scene
+static var close: Array[RayButton] = []  # those that could be used from here, see gather()
 
 var value := ""
 var note := -1  # its place in a row of choices, for its sound
@@ -16,11 +17,21 @@ var reach := INF  # metres
 var touch := true  # a fingertip can press it
 var key := false  # moves when pressed
 var size := Vector2(0.07, 0.055)
+var spot := Vector2.ZERO  # where on it somebody last pointed or pressed
+var pointed := false
 
 var _material: ShaderMaterial
 var _label := Label3D.new()
 var _strong := false
 var _paint: Variant = null  # its own [fill, text] colors, instead of black and white
+
+
+## There are hundreds in a building, so only those near by are looked at every frame.
+static func gather(head: Vector3) -> void:
+	close.clear()
+	for b in all:
+		if b.is_visible_in_tree() and (b.reach == INF or b.global_position.distance_squared_to(head) < 9.0):
+			close.append(b)
 
 
 func setup(text: String, v: String, width := 0.07, strong := false, height := 0.055) -> RayButton:
@@ -42,6 +53,14 @@ func setup(text: String, v: String, width := 0.07, strong := false, height := 0.
 	_label.position.z = 0.001
 	add_child(_label)
 	hover(false)
+	return self
+
+
+## Something drawn by others that can be pointed at and pressed. (This renderer ignores
+## `transparency`, so it has no shape at all.)
+func unseen() -> RayButton:
+	mesh = null
+	_label.visible = false
 	return self
 
 
@@ -90,7 +109,10 @@ func poke(from: Vector3, to: Vector3) -> bool:
 	if a.z <= 0.0 or b.z > 0.0:
 		return false
 	var p := a.lerp(b, a.z / (a.z - b.z))
-	return absf(p.x) < size.x / 2.0 and absf(p.y) < size.y / 2.0
+	if absf(p.x) >= size.x / 2.0 or absf(p.y) >= size.y / 2.0:
+		return false
+	spot = Vector2(p.x, p.y)
+	return true
 
 
 ## Makes it a real key, with sides, that goes in when it's pressed.
@@ -124,6 +146,7 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	all.erase(self)
+	close.erase(self)
 
 
 func is_strong() -> bool:
@@ -136,6 +159,7 @@ func set_strong(on: bool) -> void:
 
 
 func hover(on: bool) -> void:
+	pointed = on
 	if quiet:
 		return
 	var fill := Color(0.07, 0.07, 0.07) if _strong else Color(0.93, 0.93, 0.93)
@@ -161,4 +185,7 @@ func hit(from: Vector3, dir: Vector3) -> float:
 		return -1.0
 	var t := -o.z / d.z
 	var p := o + d * t
-	return t if t <= reach and absf(p.x) < size.x / 2.0 and absf(p.y) < size.y / 2.0 else -1.0
+	if t > reach or absf(p.x) >= size.x / 2.0 or absf(p.y) >= size.y / 2.0:
+		return -1.0
+	spot = Vector2(p.x, p.y)
+	return t

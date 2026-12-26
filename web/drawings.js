@@ -35,7 +35,7 @@ export function blueprint(plan, notes = true) {
     }
     out.push(`<g class="room"><text class="number" x="${f(best[0])}" y="${f(best[1] + 0.1)}">${id}</text><text class="name" x="${f(best[0])}" y="${f(best[1] + 0.8)}">${name}</text></g>`);
   }
-  if (notes) out.push(...plan.gadgets.map(mark), `<g class="you"><circle cx="${f(plan.start[0])}" cy="${f(plan.start[1])}" r=".3"/><text class="mark" x="${f(plan.start[0])}" y="${f(plan.start[1] + 0.95)}">Start</text></g>`);
+  if (notes) out.push(...plan.gadgets.map(mark), ...(plan.phones ?? []).map((p) => mark({ ...p, type: "phone" })), `<g class="live"></g><g class="you"><circle cx="${f(plan.start[0])}" cy="${f(plan.start[1])}" r=".3"/><text class="mark" x="${f(plan.start[0])}" y="${f(plan.start[1] + 0.95)}">Start</text></g>`);
   return `<svg class="plan" viewBox="${-m} ${f(-north)} ${f(w + 2 * m)} ${f(d + north + south)}" role="img" aria-label="Blueprint of floor ${plan.number}">${out.join("")}</svg>`;
 }
 
@@ -50,16 +50,30 @@ function stairwell({ x, z, out }, text, down = false) {
 }
 
 // A locked door: a bar across it, in the color of its card if it takes one.
-const lock = ({ x, z, w, color }) => `<rect class="lock" x="${f(x - w / 2)}" y="${f(z - 0.17)}" width="${f(w)}" height=".34" style="fill:${color ? CARDS[color] : "#ff6a57"}"/>`;
+const lock = ({ id, x, z, w, color }) => `<rect class="lock" data-id="${id}" x="${f(x - w / 2)}" y="${f(z - 0.17)}" width="${f(w)}" height=".34" style="fill:${color ? CARDS[color] : "#ff6a57"}"/>`;
 
-// Where things are, in pencil: a card, a sign, a fuse panel (bolt), the alarm (bell).
-function mark({ type, x, z, color, n }) {
-  const at = (inside) => `<g class="note ${type}" transform="translate(${f(x)} ${f(z)})">${inside}</g>`;
+// Where things are, in pencil: a card, a sign, a fuse panel (bolt), the alarm (bell), a
+// telephone (handset).
+function mark({ type, id, x, z, color, n }) {
+  const at = (inside) => `<g class="note ${type}"${id ? ` data-id="${id}"` : ""} transform="translate(${f(x)} ${f(z)})">${inside}</g>`;
   if (type === "card") return at(`<rect x="-.45" y="-.3" width=".9" height=".6" style="fill:${CARDS[color]}"/><path d="M-.45 -.08H.45"/>`);
   if (type === "sign") return at(`<rect x="-.3" y="-.3" width=".6" height=".6"/><text y=".19">${n}</text>`);
   if (type === "panel") return at(`<circle r=".42"/><path d="M.1-.3L-.16.06H.02L-.08.3L.18-.06H0Z"/>`);
   if (type === "alarm") return at(`<circle r=".42"/><path d="M-.24.14H.24C.14.06.16-.02.16-.1A.16.16 0 0 0-.16-.1C-.16-.02-.14.06-.24.14ZM-.06.2H.06V.26H-.06Z"/>`);
+  if (type === "phone") return at(`<circle r=".36"/><path d="M-.24.02C-.2-.22.2-.22.24.02L.2.12L.08.08L.06-.03C.03-.05-.03-.05-.06-.03L-.08.08L-.2.12Z"/>`);
   return "";
+}
+
+// Where the guards are at this moment, with the way they look. `at` is [x, z, turn] for
+// each; the drawing is moved, not made anew, so that it glides.
+export function moveLive(group, at) {
+  if (group.childElementCount !== at.length) group.innerHTML = at.map((_, i) => `<g><path d="M-.62-1.5L0-.3L.62-1.5Z"/><circle r=".46"/><text y=".27">${"ABCDEFGH"[i]}</text></g>`).join("");
+  at.forEach(([x, z, turn], i) => {
+    const g = group.children[i], before = Number(g.dataset.turn ?? 0), to = before + ((((-turn * 180) / Math.PI - before) % 360) + 540) % 360 - 180; // the short way round
+    g.dataset.turn = to;
+    g.style.transform = `translate(${f(x)}px, ${f(z)}px)`;
+    g.firstElementChild.style.transform = `rotate(${f(to)}deg)`;
+  });
 }
 
 // ---------------------------------------------------------------- what opens what
@@ -81,7 +95,7 @@ export function locks({ number, rooms, doors, gadgets }) {
 export const lockList = (plan, done) => `<ol class="locks">${locks(plan).map((l) => `<li class="${done.includes(l.step) ? "done" : ""}"><i style="background:${CARDS[l.color] ?? "#a9c4e6"}"></i><div><b>${l.title}</b><p>${done.includes(l.step) ? "Open" : l.how}</p></div></li>`).join("")}</ol>`;
 
 // One guard's walk, in red pencil, with arrows the way they go.
-function round({ name, path, loop }, crowd) {
+function round({ name, path, loop, post }, crowd) {
   const legs = path.map((p, i) => [p, path[(i + 1) % path.length]]).slice(0, loop ? undefined : -1);
   const arrows = legs.flatMap(([[x0, z0], [x1, z1]]) => {
     const long = Math.hypot(x1 - x0, z1 - z0), turn = (Math.atan2(z1 - z0, x1 - x0) * 180) / Math.PI;
@@ -90,6 +104,7 @@ function round({ name, path, loop }, crowd) {
   });
   // Its letter, a little further on if another stands there already.
   const [a, b] = path, long = Math.hypot(b[0] - a[0], b[1] - a[1]), x = f(a[0] + ((b[0] - a[0]) / long) * crowd * 1.2), z = f(a[1] + ((b[1] - a[1]) / long) * crowd * 1.2);
+  if (post) return `<g class="guard post"><path class="arrow" d="M${pts([[a[0] + (b[0] > a[0] ? 0.8 : -0.8), a[1] - 0.4], [a[0] + (b[0] > a[0] ? 1.5 : -1.5), a[1]], [a[0] + (b[0] > a[0] ? 0.8 : -0.8), a[1] + 0.4]]).replaceAll(" ", "L")}"/><circle cx="${f(a[0])}" cy="${f(a[1])}" r=".52"/><text x="${f(a[0])}" y="${f(a[1] + 0.28)}">${name}</text></g>`;
   return `<g class="guard"><path class="walk" d="M${pts(path).replaceAll(" ", "L")}${loop ? "Z" : ""}"/>${arrows.join("")}<circle cx="${x}" cy="${z}" r=".52"/><text x="${x}" y="${z + 0.28}">${name}</text></g>`;
 }
 

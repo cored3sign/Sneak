@@ -34,10 +34,24 @@ export function makePatrols(r, plan, { start, lobby }, count) {
     const x = r.pick(plan.links).x + c, last = plan.halls.length - 1;
     out.push({ path: [[1.2, zOf(0)], [x, zOf(0)], [x, zOf(last)], [plan.W - 1.2, zOf(last)]], loop: false, wait: r.between(2, 4) });
   }
+  // One of them may not walk at all, but sit or stand at the end of a corridor and watch it. With two of
+  // those hardly any floor can be won unseen.
+  const posts = [];
+  for (const { z: hz, d: hd } of plan.halls) for (const [x, look] of [[0.6, 1], [plan.W - 0.6, -1]]) for (const s of [-1, 1]) posts.push({ x, z: hz + hd / 2 + s * (hd / 2 - 0.55), look, hz });
   const main = r.int(loops), order = [main, loops, ...r.shuffle(out.map((_, i) => i).filter((i) => i !== main && i !== loops))].slice(0, count);
   // Nobody starts right outside the first door.
   const [sx, sz] = [start.x + start.w / 2, start.z + start.d / 2];
+  // Never the first, who is always on a round, and not in sight of the first door.
+  const places = r.shuffle(posts.filter((p) => Math.hypot(p.x - sx, p.z - sz) > 6)), still = r.chance(0.85) ? r.pick([1, 1, 2]) : -1;
   return order.map((n) => out[n]).map((g, i) => {
+    const post = still === i && places.pop();
+    if (post) {
+      const sits = r.chance(0.8), at = [post.x, post.z].map((v) => Math.round(v * 100) / 100), naps = sits && r.chance(0.85);
+      return {
+        name: "ABCDEFG"[i], loop: false, start: 0, speed: 1.05, wait: 9, path: [at, [at[0] + post.look * 0.3, at[1]]],
+        post: { turn: post.look > 0 ? -90 : 90, sits, sweep: sits ? 12 : 34, every: Math.round(r.between(9, 14)), ...(naps && { awake: Math.round(r.between(22, 38)), asleep: Math.round(r.between(16, 28)) }) },
+      };
+    }
     const far = g.path.map(([x, y], n) => [Math.hypot(x - sx, y - sz), n]).sort((a, b) => b[0] - a[0]);
     return {
       name: "ABCDEFG"[i], loop: g.loop, start: far[0][1], speed: Math.round(r.between(0.95, 1.2) * 100) / 100, wait: Math.round(g.wait * 10) / 10,

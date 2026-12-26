@@ -20,6 +20,7 @@ void fragment() {
 	n = dot(n, eye) < 0.0 ? -n : n;
 	float lit = 0.35 + 0.65 * clamp(dot(n, normalize(vec3(0.25, 0.9, 0.35))) * 0.6 + 0.4, 0.0, 1.0);
 	float edge = pow(1.0 - max(dot(n, eye), 0.0), 3.0);
-	vec3 c = pow(tint, vec3(2.2)) * glow * lit * 1.5 + glow * shine * (edge * 0.5 + pow(max(dot(reflect(-eye, n), normalize(vec3(0.1, 1.0, 0.1))), 0.0), 18.0));
-	ALBEDO = mix(pow(1.0 - exp(-c * 0.72), vec3(1.0 / 2.2)), tint, alight);
+	vec3 ink = tint * COLOR.rgb;
+	vec3 c = pow(ink, vec3(2.2)) * glow * lit * 1.5 + glow * shine * (edge * 0.5 + pow(max(dot(reflect(-eye, n), normalize(vec3(0.1, 1.0, 0.1))), 0.0), 18.0));
+	ALBEDO = mix(pow(1.0 - exp(-c * 0.72), vec3(1.0 / 2.2)), ink, alight);
 }

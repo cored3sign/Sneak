@@ -45,12 +45,13 @@
       <section id="building" class="sheet" role="tabpanel" aria-label="Building">
         <div id="plan" style="height:100%"></div>
         <button id="whole" type="button" hidden>Whole floor</button>
-        <p class="key"><span id="rounds"></span> Bars across doors are locks. Red crosses are stairs nobody can use. Numbered squares are signs, a bolt is a fuse panel, a bell is the exit alarm. Pinch to zoom.</p>
+        <p class="key"><span id="rounds"></span> Bars across doors are locks. Red crosses are stairs nobody can use. Numbered squares are signs, a bolt is a fuse panel, a bell is the exit alarm, a handset is a telephone. Pinch to zoom.</p>
       </section>
       <section id="locks" class="sheet" role="tabpanel" aria-label="Locks" hidden>
         <h2>What opens what</h2>
         <p>Every floor has its own locks and papers. Some keys are behind other locks, so the order matters. Work it out from the plan, and find a way round the guards.</p>
         <div id="list"></div>
+        <p class="soft" style="margin-top:18px">Somebody else is held on every floor, tied to a chair. Freeing them isn’t needed, but it gives extra points. So does whatever they find lying about.</p>
       </section>
       <section id="fuses" class="sheet" role="tabpanel" aria-label="Fuses" hidden>
         <h2>Which breakers feed the door?</h2>
@@ -67,13 +68,30 @@
         <p>The alarm is in room <b id="alarm-room"></b>. Ask for the model, then have them pull out three wires in this order. A wrong one calls the guards.</p>
         <div id="manual"></div>
       </section>
+      <section id="hack" class="sheet" role="tabpanel" aria-label="Hack" hidden>
+        <h2>Hack the building</h2>
+        <p>Ring a telephone or set off a door alarm. Guards who hear it go there, and put it right. Everyone here shares one line, so it takes a while until the next.</p>
+        <p id="hack-wait" role="status"></p>
+        <ul id="hacks" class="hacks"></ul>
+      </section>
+      <section id="notes" class="sheet" role="tabpanel" aria-label="Notes" hidden>
+        <label for="note-text">Notes for this building. They stay on this phone.</label>
+        <textarea id="note-text" rows="3" placeholder="Type here: door codes, what they saw" autocomplete="off" spellcheck="false"></textarea>
+        <div class="pad">
+          <svg id="pad" viewBox="0 0 1000 1" preserveAspectRatio="xMinYMin meet" role="img" aria-label="Your drawing"></svg>
+          <p id="pad-hint">Or write here with your finger</p>
+        </div>
+        <div class="row"><button id="note-undo" type="button">Undo</button><button id="note-clear" type="button">Clear drawing</button></div>
+      </section>
     </div>
     <nav class="tabs" role="tablist" aria-label="Papers">
-      <button role="tab" data-sheet="building" aria-selected="true">Building</button>
+      <button role="tab" data-sheet="building" aria-selected="true">Plan</button>
       <button role="tab" data-sheet="locks" aria-selected="false">Locks</button>
       <button role="tab" data-sheet="fuses" aria-selected="false">Fuses</button>
-      <button role="tab" data-sheet="symbols" aria-selected="false">Symbols</button>
+      <button role="tab" data-sheet="symbols" aria-selected="false">Codes</button>
       <button role="tab" data-sheet="alarm" aria-selected="false">Alarm</button>
+      <button role="tab" data-sheet="hack" aria-selected="false">Hack</button>
+      <button role="tab" data-sheet="notes" aria-selected="false">Notes</button>
     </nav>
   </div>
 
@@ -81,6 +99,7 @@
     <div class="card">
       <h1 id="end-title"></h1>
       <p id="end-text"></p>
+      <table id="score" class="score"></table>
       <button id="again" class="primary" hidden>Start a new game</button>
       <p id="end-wait" class="soft">The host can start a new game.</p>
     </div>

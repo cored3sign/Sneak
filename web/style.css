@@ -47,6 +47,14 @@ form { display: grid; gap: 14px; }
 .plan .guard circle { fill: var(--red); }
 .plan .guard text { fill: var(--deep); font-weight: 700; font-size: .8px; stroke: none; }
 
+.plan .ringing rect, .plan .ringing circle, .plan .lock.ringing { stroke: #ffd23b; stroke-width: .3; animation: ring .5s infinite alternate steps(2); }
+@keyframes ring { to { stroke: var(--deep); } }
+.plan .live g { transition: transform 1.6s linear; }
+.plan .live path { fill: var(--red); opacity: .55; transition: transform .8s; }
+.plan .live circle { fill: var(--paper); stroke: var(--red); stroke-width: .16; }
+.plan .live text { fill: var(--deep); font-weight: 700; font-size: .75px; stroke: none; }
+@media (prefers-reduced-motion: reduce) { .plan .ringing rect, .plan .ringing circle, .plan .lock.ringing { animation: none; } .plan .live g, .plan .live path { transition: none; } }
+
 .fuses { display: block; width: 100%; }
 .fuses text { fill: var(--line); font-size: 17px; font-weight: 700; text-anchor: middle; }
 .fuses .breaker, .fuses .load { fill: var(--deep); stroke: var(--line); stroke-width: 2; }
@@ -111,8 +119,27 @@ form { display: grid; gap: 14px; }
 .manual i { width: 14px; height: 32px; border: 1.5px solid var(--line); }
 .manual em { font-style: normal; color: var(--soft); font-size: 17px; }
 
+.hacks { list-style: none; margin: 18px auto 0; padding: 0; }
+.hacks li { display: flex; align-items: center; gap: 14px; padding: 10px 0; border-bottom: 2px solid var(--faint); }
+.hacks p { flex: 1; font-size: 20px; line-height: 1.2; }
+.hacks span { display: block; font-size: 17px; color: var(--soft); }
+.hacks button { min-width: 116px; }
+.hacks .on button { background: #ffd23b; border-color: #ffd23b; color: var(--ink); opacity: 1; font-weight: 700; }
+#hack-wait { margin-top: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* The one light sheet: what you write yourself, in pen. */
+.sheet#notes { display: flex; flex-direction: column; gap: 10px; padding-bottom: 14px; }
+#notes > * { width: 100%; margin: 0 auto; flex: none; }
+#notes textarea { display: block; min-height: 84px; padding: 10px 14px; border: 0; border-radius: 0; resize: none; font: inherit; font-size: 21px; line-height: 1.3; background: var(--paper); color: var(--ink); }
+#notes textarea::placeholder { color: #55708f; opacity: 1; }
+#notes .pad { position: relative; flex: 1; min-height: 180px; background: var(--paper); }
+#pad { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; touch-action: none; cursor: crosshair; }
+#pad path { fill: none; stroke: var(--ink); stroke-width: 9; stroke-linecap: round; stroke-linejoin: round; }
+#pad-hint { position: absolute; left: 14px; top: 10px; color: #55708f; font-size: 21px; pointer-events: none; }
+@media (min-width: 720px) { #pad path { stroke-width: 5; } }
+
 .tabs { display: flex; background: var(--deep); padding-bottom: env(safe-area-inset-bottom); }
-.tabs button { flex: 1; min-height: 58px; padding: 0 2px; font-size: 16px; border: 0; border-top: 4px solid transparent; color: var(--soft); }
+.tabs button { flex: 1 1 auto; min-height: 58px; padding: 0 2px; font-size: 16px; border: 0; border-top: 4px solid transparent; color: var(--soft); }
 .tabs button[aria-selected="true"] { background: var(--blue); color: var(--line); border-color: var(--line); font-weight: 700; }
 .tabs button:focus-visible { outline-offset: -4px; }
 
@@ -139,6 +166,10 @@ form { display: grid; gap: 14px; }
 
 .over { position: fixed; inset: 0; z-index: 3; display: flex; background: var(--blue); }
 #end h1 { font-size: 56px; }
+.score { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.score td { padding: 5px 0; border-bottom: 2px solid var(--faint); }
+.score td + td { text-align: right; }
+.score tr:last-child td { border: 0; padding-top: 10px; font-size: 26px; font-weight: 700; }
 .keys { display: grid; grid-template-columns: 150px 1fr; gap: 18px; align-items: center; }
 #qr { background: #fff; padding: 6px; }
 #qr svg { display: block; width: 100%; height: auto; }

@@ -8,7 +8,7 @@ import { randomFrom } from "./random.js";
 import { makeShell, makePlan, addDoors, HEIGHT, LINTEL, HALF_WALL as T } from "./plan.js";
 import { makeLocks } from "./locks.js";
 import { makePatrols, lanes } from "./guards.js";
-import { Furnisher, boxesOf, onWall, TURNS } from "./furnish.js";
+import { Furnisher, boxesOf, onWall, phoneSpot, spotOf, TURNS } from "./furnish.js";
 import { verify } from "./verify.js";
 
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -53,7 +53,7 @@ export function tryFloor(seed, { number = 3, shell, arrive } = {}) {
   const locks = makeLocks(r, plan, arrive);
   if (!locks) return { problem: "locks" };
   const { start, lobby, gates, things } = locks;
-  nameRooms(r, plan, locks, arrive);
+  const restroom = nameRooms(r, plan, locks, arrive);
   const doors = addDoors(r, plan, locks);
   const guards = makePatrols(r, plan, locks, GUARDS);
   if (guards.length < GUARDS) return { problem: "guards" };
@@ -127,6 +127,17 @@ export function tryFloor(seed, { number = 3, shell, arrive } = {}) {
   beside("reader", exit, lobby, 1.2, { door: "exit", step: "open", color: "exit", needs: ["card-exit", "alarm"], label: "Exit" });
   if (failed) return { problem: "gadgets" };
 
+  // Someone else is held here, tied to a chair: behind a lock more often than not.
+  const held = [...r.shuffle(gates.map((g) => g.room)), ...r.shuffle(plan.rooms.filter((q) => !locks.locked.has(q) && !q.open && q !== lobby && q !== start && q !== restroom))];
+  if (r.chance(0.3)) held.reverse();
+  let captive = null;
+  for (const q of held) for (let i = 0; i < 12 && !captive; i++) {
+    const turn = r.pick([0, 90, 180, -90]), it = f.inside("captive", r.between(q.x + 1, q.x + q.w - 1), r.between(q.z + 1, q.z + q.d - 1), 0.56, 0.56, turn, 0.5, { room: q.id }, 0.45);
+    if (it) { captive = { room: q.id, at: [r3(it.x), 0, r3(it.z)], turn }; f.keep.push([it.x - 0.8, it.z - 0.8, it.x + 0.8, it.z + 0.8]); }
+  }
+  if (!captive) return { problem: "captive" };
+  for (const g of guards) if (g.post?.sits) f.items.push({ k: "seat", x: g.path[0][0], z: g.path[0][1], w: 0.5, d: 0.5, turn: g.post.turn + 180, h: 0.5 });
+
   for (const q of r.shuffle(plan.rooms)) f.room(q);
   for (const h of plan.halls) f.hall(h.z, h.d, 0, plan.W);
   // Keycards lie on something, near its front edge.
@@ -152,19 +163,36 @@ export function tryFloor(seed, { number = 3, shell, arrive } = {}) {
   steps.push({ id: "alarm", needs: [] }, { id: "card-exit", needs: [] });
   steps.push({ id: "exit", needs: ["card-exit", "alarm"] });
 
+  // Telephones on some desks, and one computer that somebody forgot to lock away.
+  const phones = [], computers = [];
+  const desks = r.shuffle(f.items.filter((i) => i.k === "desk" && i.room !== start.id)), open = (i) => !plan.rooms.some((q) => q.id === i.room && locks.locked.has(q));
+  const pc = desks.find((i) => open(i) && !i.card) ?? desks.find((i) => !i.card);
+  if (pc) { pc.pc = true; computers.push({ id: "pc1", room: pc.room, at: [pc.x, pc.h, pc.z].map(r3), turn: pc.turn, w: pc.w, d: pc.d }); }
+  for (const it of f.items) if ((it.k === "desk" || it.k === "cubicle") && it.room !== start.id && !phones.some((p) => p.room === it.room)) {
+    it.phone = true;
+    phones.push({ id: `phone${phones.length + 1}`, room: it.room, at: spotOf(it, phoneSpot(it)).map(r3), turn: it.turn });
+  }
+  const basin = f.items.find((i) => i.k === "sinks") ?? f.items.find((i) => i.k === "stalls");
+  const wash = basin ? spotOf(basin, [0, 0, basin.d / 2 + 0.5]) : [restroom.x + restroom.w / 2, 0, restroom.z + restroom.d / 2];
+
   windows(r, plan, f);
   const items = f.items.map((i) => ({ ...i, x: r3(i.x), z: r3(i.z), w: r3(i.w), d: r3(i.d), turn: Math.round(i.turn) }));
   return {
     seed, number, stairs, begin, size: [plan.W, plan.D], height: HEIGHT, doorHeight: LINTEL, spawn,
     rooms: plan.rooms.map((q) => ({ id: q.id, name: q.name, r: [q.x, q.z, q.w, q.d].map(r3) })),
     halls: [...plan.halls.map((h) => [0, h.z, plan.W, h.d]), ...plan.links.map((l) => [l.x, l.z, l.w, l.d])].map((h) => h.map(r3)),
+    captive, phones, computers, restroom: { room: restroom.id, at: [wash[0], 0, wash[2]].map(r3), turn: basin ? basin.turn : 0 },
     doors, guards, gadgets, steps, items, boxes: [...walls(plan, doors), ...boxesOf(items)],
   };
 }
 
-function nameRooms(r, plan, { start, lobby, things }, arrive) {
+// Returns the restroom, which is never locked: guards need it too.
+function nameRooms(r, plan, { start, lobby, things, locked }, arrive) {
   const names = r.shuffle(ROOM_NAMES), alarm = things.find((t) => t.type === "alarm").room;
-  for (const q of plan.rooms) q.name = q === start ? (arrive ? "Stair hall" : "Storage") : q === lobby ? "Lobby" : q.open ? "Open office" : q === alarm ? "Server room" : names.pop() ?? "Office";
+  const free = r.shuffle(plan.rooms.filter((q) => !locked.has(q) && q !== lobby && q !== alarm && !q.open)), used = new Set(things.map((t) => t.room));
+  const restroom = free.find((q) => !used.has(q)) ?? free.find((q) => !things.some((t) => t.type === "card" && t.room === q)) ?? free[0];
+  for (const q of plan.rooms) q.name = q === restroom ? "Restroom" : q === start ? (arrive ? "Stair hall" : "Storage") : q === lobby ? "Lobby" : q.open ? "Open office" : q === alarm ? "Server room" : names.pop() ?? "Office";
+  return restroom;
 }
 
 // Every wall once, although two rooms share it, with the doorways cut out.

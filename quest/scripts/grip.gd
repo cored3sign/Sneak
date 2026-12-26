@@ -4,6 +4,7 @@ extends Node3D
 ## hand (grip). Its owner says what holding it does, through the callables.
 
 static var all: Array[Grip] = []
+static var close: Array[Grip] = []  # those near by, see gather()
 
 var size := Vector3(0.05, 0.05, 0.05)  # the box to reach into
 var enabled := true
@@ -26,6 +27,7 @@ func _enter_tree() -> void:
 
 func _exit_tree() -> void:
 	all.erase(self)
+	close.erase(self)
 	if is_instance_valid(held_by) and held_by.holding == self:
 		held_by.holding = null
 	held_by = null
@@ -33,6 +35,13 @@ func _exit_tree() -> void:
 
 func usable() -> bool:
 	return enabled and is_visible_in_tree()
+
+
+static func gather(head: Vector3) -> void:
+	close.clear()
+	for g in all:
+		if g.is_visible_in_tree() and g.global_position.distance_squared_to(head) < 9.0:
+			close.append(g)
 
 
 ## Metres from a point to this thing.

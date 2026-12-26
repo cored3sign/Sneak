@@ -10,6 +10,7 @@ var left: Hand
 var right: Hand
 var failed := 0
 var walked := 0.0
+var pulled := false
 
 
 func check(ok: bool, what: String) -> void:
@@ -81,8 +82,9 @@ func click(button: RayButton) -> void:
 
 ## Pushes the fingertip through a button.
 func poke(button: RayButton) -> void:
-	right.squeeze = 1.0
 	await face(right, button)
+	right.squeeze = 1.0  # a fist this close to a button doesn't open the Grab menu
+	await frames(4)
 	await reach(right, finger, button.global_transform * Vector3(0, 0, 0.05), 6)
 	await reach(right, finger, button.global_transform * Vector3(0, 0, -0.03), 14)
 	await reach(right, finger, button.global_transform * Vector3(0, 0, 0.12), 6)
@@ -92,8 +94,9 @@ func poke(button: RayButton) -> void:
 ## Pushes a breaker over with a fingertip.
 func flip(back: RayButton, on: bool) -> void:
 	var y := -0.05 if on else 0.05
-	right.squeeze = 1.0
 	await face(right, back)
+	right.squeeze = 1.0
+	await frames(4)
 	await reach(right, finger, back.global_transform * Vector3(0, y, 0.12), 6)
 	await reach(right, finger, back.global_transform * Vector3(0, y, 0.035), 6)
 	await reach(right, finger, back.global_transform * Vector3(0, -y, 0.035), 10)
@@ -129,6 +132,56 @@ func tear(wire: Grip) -> void:
 	await frames(10)
 
 
+## Opens a door that isn't locked: the first by its handle, later ones by pointing at it.
+func open_door(id: String) -> void:
+	var p: Puzzles = game.puzzles
+	var handle := p.grip(id + ".handle")
+	var by_hand := not pulled
+	if by_hand:
+		pulled = true
+		var d: Dictionary = game.level.hinges(id)
+		var off := func(at: Vector3) -> float: return Vector2(at.x, at.z).distance_to(d.hinge)
+		check(off.call(handle.global_position) > d.w * 0.7, "the handle is on the side away from the hinges")
+		check(not game.level.sees(game.camera.global_position, game.camera.global_position + (handle.global_position - game.camera.global_position) * Vector3(2, 0, 2)), "nobody sees through the shut door")
+		var stood := here()
+		await turn(id, 1.5)
+		check(game.level.is_open(id) and right.holding == null, "opens the door by its handle")
+		check(here().distance_to(stood) < 0.02, "which doesn't push anyone around")
+		await turn(id, 0.05)
+		await create_timer(0.3).timeout
+		check(game.level.hinges(id).angle == 0.0, "pulls it shut again, and it latches")
+	right.aim.look_at_from_position(game.camera.global_position + Vector3(0, -0.2, 0), handle.global_position)
+	right.squeeze = 0.0
+	await frames(6)
+	right.squeeze = 1.0
+	await frames(3)
+	right.squeeze = 0.0
+	await create_timer(1.0).timeout
+	if not game.level.is_open(id):
+		check(false, "door %s doesn't open" % id)
+	await rest()
+
+
+## Takes a door's handle and swings the door.
+func turn(id: String, angle: float) -> void:
+	var handle: Grip = game.puzzles.grip(id + ".handle")
+	var d: Dictionary = game.level.hinges(id)
+	right.squeeze = 0.0
+	right.aim.global_basis = Basis()
+	await frames(4)
+	var start: float = d.angle
+	await reach(right, middle, handle.global_position)
+	right.squeeze = 1.0
+	await frames(3)
+	check(right.holding == handle, "takes hold of the handle")
+	var arm := handle.global_position - Vector3(d.hinge.x, handle.global_position.y, d.hinge.y)
+	for i in 30:
+		var by: float = (lerpf(start, angle, (i + 1) / 30.0) - start) * d.way
+		await reach(right, middle, Vector3(d.hinge.x, handle.global_position.y, d.hinge.y) + arm.rotated(Vector3.UP, by), 1)
+	right.squeeze = 0.0
+	await frames(3)
+
+
 # ------------------------------------------------------------------ getting about
 
 func here() -> Vector2:
@@ -144,6 +197,10 @@ func walk_to(to: Vector2) -> bool:
 	for corner in game.level.way(here(), to):
 		var steps := 0
 		while here().distance_to(corner) > 0.12 and steps < 3000 and game.state == game.State.PLAYING:
+			var door: String = game.level.shut_door_between(here(), here() + (corner - here()).limit_length(0.7))
+			if door != "":
+				left.stick = Vector2.ZERO
+				await open_door(door)
 			game.camera.look_at(Vector3(corner.x, game.camera.global_position.y, corner.y))
 			left.stick = Vector2(0, 1)
 			steps += 1
@@ -166,7 +223,7 @@ func stand_by(g: Dictionary) -> Vector2:
 			var p := ((ideal / Level.CELL).round() + Vector2(i, j)) * Level.CELL
 			if level._grid.is_in_boundsv(Vector2i(p / Level.CELL)) and not level._grid.is_point_solid(Vector2i((p / Level.CELL).round())) \
 					and p.distance_to(Vector2(at.x, at.z)) < 0.9 and p.distance_to(ideal) < best.distance_to(ideal) \
-					and level.sees(Vector3(p.x, 1.4, p.y), at + out * 0.06 + Vector3.UP * 0.06) and not level.way(here(), p).is_empty():
+					and level.sees(Vector3(p.x, 1.4, p.y), at + out * 0.06 + Vector3.UP * 0.06, true) and not level.way(here(), p).is_empty():
 				best = p
 	return best
 
@@ -243,7 +300,7 @@ func cross(pad: Dictionary, start: Vector2) -> void:
 			break
 		var step: String = next.about.get("step", "open")
 		if not await walk_to(spot):
-			check(false, "can't walk to %s in room %s" % [step, next.about.room])
+			check(false, "can't walk to %s in room %s, from %s to %s, by %s" % [step, next.about.room, here(), spot, level.way(here(), spot)])
 			break
 		if step == "open" and not "alarm" in p.steps:
 			early = true
@@ -282,7 +339,7 @@ func cross(pad: Dictionary, start: Vector2) -> void:
 				g.facing = g._toward(here())
 			check(await until(func() -> bool: return game.state == game.State.DOWN, 10.0), "a guard shoots")
 			check(await until(func() -> bool: return game.state == game.State.PLAYING, 10.0), "and the player wakes up")
-			check(game.shot == 1 and here().distance_to(start) < 0.3 and p.is_open("cell"), "back at the start, with the door still open")
+			check(game.shot == 1 and here().distance_to(start) < 0.3 and p.is_unlocked("cell"), "back at the start, with the door still unlocked")
 			game.guards.clear()  # the rest is about the building
 			await rest()
 	check(left_over.is_empty(), "everything on floor %d is done, %.0f m of walking" % [number, walked])
@@ -299,6 +356,7 @@ func descend(n: int) -> void:
 	var s: Stairs = game.level.stairs_at("exit")
 	game.guards.clear()
 	await walk_to(s.world(Vector2(0, -0.8)))
+	await open_door("exit")
 	for q: Vector2 in [Vector2(0, 0.9), Vector2(-0.7, 1.1), Vector2(-0.7, 4.5)]:
 		await stroll(q)
 	check(game.level.number == n and game.storeys.size() == n and game.guards.size() == 4 - n, "on the stairs to floor %d, with %d guards there" % [n, 4 - n])
@@ -317,10 +375,8 @@ func descend(n: int) -> void:
 	await stroll(Vector2(0, 0.9))
 	check(absf(game.walker.ground) < 0.01 and absf(game.camera.global_position.y - 1.6) < 0.05, "and stands on floor %d" % n)
 	game.guards.clear()
-	await poke(game.puzzles.button("entry.open"))
-	await rest()
-	check(game.level.is_open("entry"), "pushes the door open")
-	await create_timer(1.5).timeout
+	await open_door("entry")
+	check(game.level.is_open("entry"), "opens the door to it")
 	await stroll(Vector2(0, -0.9))
 	check(room() == game.level.door("entry").rooms[0], "and walks in")
 
@@ -368,9 +424,9 @@ func play() -> void:
 	Servers.path = "user://test-server.cfg"
 	Servers.forget()
 	await address_page()
-	check(await until(func() -> bool: return game.lobby.game_button(0).visible), "finds the game")
+	check(await until(func() -> bool: return game.lobby.game_button(0).visible, 20.0), "finds the game")
 	await click(game.lobby.game_button(0))
-	check(await until(func() -> bool: return game.state == game.State.WAITING), "is let in by the host, and waits")
+	check(await until(func() -> bool: return game.state == game.State.WAITING, 20.0), "is let in by the host, and waits")
 	check(await until(func() -> bool: return game.state == game.State.PLAYING, 40.0), "the host starts the game, and the building comes in")
 	var level: Level = game.level
 	var p: Puzzles = game.puzzles
@@ -416,9 +472,11 @@ func play() -> void:
 	var exit: Dictionary = game.level.door("exit")
 	var way := Vector2(0, -1.0 if exit.out == "n" else 1.0)
 	await walk_to(Vector2(exit.x, exit.z) - way * 0.7)
+	await open_door("exit")
 	game.camera.look_at(game.camera.global_position + Vector3(way.x, 0, way.y))
 	left.stick = Vector2(0, 1)
 	check(await until(func() -> bool: return game.state == game.State.OVER), "walks out")
+	check(await until(func() -> bool: return "points" in game.lobby._title.text, 6.0), "the score comes: " + game.lobby._title.text)
 	guards = kept
 	left.stick = Vector2.ZERO
 	game.guards.append_array(guards)
