@@ -15,6 +15,7 @@ enum Mode { PATROL, LOOK, SEARCH, BACK, AIM, ERRAND }
 
 const EYE := 1.62
 const SEATED_EYE := 1.22
+const DUCKED := 1.15  # how high the head of someone crouching counts, as HEAD in verify.js
 const REACH := 10.0  # metres
 const NARROW := deg_to_rad(32.0)  # half the view
 const WIDE := deg_to_rad(65.0)  # the corner of the eye, only close by
@@ -60,7 +61,6 @@ var _waiting := false
 var _time := 0.0  # since the start, as verify.js counts it
 var _pause := 0.0  # stands and thinks before an errand
 var _stay := 0.0
-var _around_t := 0.0  # until it looks for another way again
 var _snore_t := 0.0
 var _puff_t := 0.0
 
@@ -167,7 +167,10 @@ func ahead() -> Vector3:
 
 
 ## How fast the player is being noticed, per second. Whoever hides their head isn't seen.
+## Someone who crouches is taken to be as low as verify.js thinks, or they'd have to bend
+## down very far behind a cubicle wall.
 func sight_of(head: Vector3, crouched: bool) -> float:
+	head = _hidden(head, crouched)
 	if asleep:
 		return 0.0
 	var to := head - eye()
@@ -183,6 +186,10 @@ func sight_of(head: Vector3, crouched: bool) -> float:
 		return 0.0
 	var seen := 1.0 if level.sees(eye(), Vector3(head.x, maxf(head.y - 0.45, 0.2), head.z)) else 0.55
 	return keen * gloom * seen * weight * lerpf(2.8, 0.4, d / REACH) * (0.75 if crouched else 1.0)
+
+
+static func _hidden(head: Vector3, crouched: bool) -> Vector3:
+	return Vector3(head.x, minf(head.y, DUCKED), head.z) if crouched else head
 
 
 ## How much of a noise gets here: 1 is just enough to hear it.
@@ -310,7 +317,7 @@ func update(delta: float, head: Vector3, crouched: bool, hunting: bool) -> void:
 			_arms.tilt = clampf(atan2(head.y - 0.15 - 1.42, maxf(Vector2(head.x, head.z).distance_to(here()), 0.6)), -0.5, 0.2)
 			_aimed += delta
 			if _aimed > AIM_SECONDS:
-				if hunting and level.sees(eye(), head):
+				if hunting and level.sees(eye(), _hidden(head, crouched)):
 					_play(_voice, "shot")
 					_fired_t = 0.0
 					fired.emit()
@@ -445,33 +452,11 @@ func _go(to: Vector2, speed: float, delta: float) -> bool:
 	var want := _toward(to)
 	_turn(want, delta)
 	if absf(angle_difference(facing, want)) < 0.6 and not _door_ahead(off, delta):
-		if level.heavy_ahead(here(), off.normalized()):
-			_go_round(to, delta)
-			return false
 		var by := off.limit_length(speed * delta)
 		position += _lift(by)
 		_moving = speed
-		level.shove(here(), 0.25, delta, true)  # chairs and such give way
+		level.kick(here(), 0.25)  # chairs give way
 	return false
-
-
-## Somebody put a cabinet in the way.
-func _go_round(to: Vector2, delta: float) -> void:
-	_around_t -= delta
-	if _around_t > 0.0:
-		return
-	_around_t = 1.0
-	if here().distance_to(to) < 1.1:  # it stands right there, so this will do
-		if mode == Mode.PATROL and post.is_empty() and not roams:
-			_left = _wait
-			_next = (_next + 1) % _path.size() if _loop else clampi(_next + (_step if _next + _step >= 0 and _next + _step < _path.size() else -_step), 0, _path.size() - 1)
-		else:
-			_way.clear()
-		return
-	var last := _way[-1] if not _way.is_empty() and mode != Mode.PATROL or roams and not _way.is_empty() else to
-	_way = level.way(here(), last)
-	if mode == Mode.PATROL and not roams:
-		mode = Mode.BACK
 
 
 ## Opens a shut door on its way, and shuts it again behind it. True while it has to wait.

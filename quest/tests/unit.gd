@@ -128,31 +128,21 @@ func crouching() -> void:
 	root.add_child(origin)
 	origin.add_child(camera)
 	var level := Level.new({"size": [40, 40], "height": 2.8, "doorHeight": 2.1, "rooms": [], "doors": [], "boxes": []})
-	for tall: float in [1.75, 1.2]:
+	for tall: float in [1.75, 1.6, 1.2]:
 		var w := Walker.new()
 		camera.position = Vector3(20, tall, 20)
 		w.measure(camera)
 		var steps := func(high: float) -> Array:
-			var loud := 0.0
 			var from := camera.global_position
 			camera.position.y = high
 			for i in 72:
 				w.update(1.0 / 72.0, origin, camera, Vector2(0, 1), Vector2.ZERO, level)
-				loud = maxf(loud, w.noise)
-			return [loud, Vector2(from.x - camera.global_position.x, from.z - camera.global_position.z).length(), w.low]
+			return [Vector2(from.x - camera.global_position.x, from.z - camera.global_position.z).length(), w.low]
 		var up: Array = steps.call(tall)
-		var nod: Array = steps.call(tall * 0.88)
-		var down: Array = steps.call(tall * 0.7)
-		check(up[0] > 4.0 and not up[2] and nod[0] > 4.0 and not nod[2] and down[0] == 0.0 and down[2] and down[1] < up[1] * 0.6, "eyes at %.2f m: crouching is slower and silent, nodding isn't crouching" % tall)
+		var nod: Array = steps.call(tall * 0.94)
+		var down: Array = steps.call(tall * 0.87)
+		check(not up[1] and not nod[1] and down[1] and down[0] < up[0] * 0.6, "eyes at %.2f m: going down %d cm counts as crouching, and nodding doesn't" % [tall, roundi(tall * 13.0)])
 	origin.free()
-	var hud := Hud.new()
-	root.add_child(hud)
-	hud.hear(4.5, 0.4)
-	hud.update(0.0, false)
-	check(roundi(hud.level * 100) == 40 and roundi(hud.loudness) == 56 and hud._number.text == "56 dB", "the meter shows a loud step, and how far it is from being heard")
-	hud.update(3.0, true)
-	check(hud.level == 0.0 and hud._number.text == "25 dB" and hud._word.text == "Crouched", "then silence, and crouching")
-	hud.free()
 
 
 ## Down one flight, round, and down the other, and never through anything.
@@ -214,6 +204,7 @@ func hearing_and_sight() -> void:
 	guard.position = Vector3(12, 0, 5.6)
 	guard.facing = PI
 	check(guard.sight_of(Vector3(12, 1.6, 8.6), false) > 0.0 and guard.sight_of(Vector3(12, 0.9, 8.3), true) == 0.0, "sees a head above a cubicle wall, and nobody who ducks behind it")
+	check(guard.sight_of(Vector3(12, 1.4, 8.3), false) > 0.0 and guard.sight_of(Vector3(12, 1.4, 8.3), true) == 0.0, "crouching a little is enough to be hidden there")
 	guard.reset()
 	guard.update(0.01, nobody, false, true)
 	check(guard.earshot(Vector3(9, 0, 6.5), 2.0) < guard.earshot(Vector3(7, 0, 6.5), 2.0) and guard.earshot(Vector3(6, 0, 6.5), 2.0) >= 1.0, "a noise counts for more close by")

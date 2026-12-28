@@ -71,7 +71,8 @@ test("a host lets the headset in, starts, and follows the game", async () => {
   assert.equal($("alarm-room").textContent, floor.gadgets.find((g) => g.type === "alarm").room);
   assert.equal(document.querySelectorAll("#list li").length, floor.doors.filter((d) => d.id).length);
   document.querySelector("[data-sheet=symbols]").click();
-  assert.ok(!$("symbols").hidden && $("building").hidden);
+  assert.ok(!$("symbols").hidden && $("building").hidden && $("key").hidden);
+  assert.ok(document.querySelector("#plan svg.plan") && $("turn-it").hidden && /landscape/.test($("turn").textContent));
 
   // Notes are kept for this building.
   document.querySelector("[data-sheet=notes]").click();

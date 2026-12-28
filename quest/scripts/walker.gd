@@ -2,25 +2,22 @@ class_name Walker
 extends RefCounted
 ## Moves the player: the left stick walks, the right stick turns in steps (and jumps,
 ## see teleporter.gd). Real steps count too. Walls push back. Crouching is real: whoever
-## lowers their head enough moves slowly, but without a sound.
+## lowers their head a bit counts as crouched, moves slowly and is harder to see. Steps
+## make no noise, because nothing would show the player how loud they are.
 
 const RADIUS := 0.22
 const FAST := 1.9  # metres a second, with the stick all the way
 const CROUCHED := 0.95
 const TURN := deg_to_rad(45.0)
-const LOW := 0.78  # eyes below this part of their usual height count as crouched
-const STRIDE := 0.75
+const LOW := 0.88  # eyes below this part of their usual height count as crouched
 
 var stature := 1.6  # how high the eyes are when standing, or when sitting for who plays seated
 var low := false  # crouched
 var speed := 0.0  # from the stick
-var noise := 0.0  # metres one can be heard from, right now
-var stepped := false  # a foot came down this frame
 var ground := 0.0  # height of what the player stands on; only stairs aren't at 0
 var stairs: Stairs  # the ones the player is on
 
 var _turned := true
-var _since := 0.0
 
 
 ## Takes the player's height as it is now for standing.
@@ -104,23 +101,9 @@ func update(delta: float, origin: Node3D, camera: Node3D, left: Vector2, right: 
 	ahead = Vector3(ahead.x, 0, ahead.z).normalized()
 	var by := (ahead * push.y + ahead.cross(Vector3.UP) * push.x) * (speed / maxf(push.length(), 0.001)) * delta
 	var at := Vector2(camera.global_position.x, camera.global_position.z)
-	if stairs == null:
-		level.shove(at + Vector2(by.x, by.z), RADIUS, delta)
 	var to := go(level, at + Vector2(by.x, by.z))
 	origin.global_position += Vector3(to.x - at.x, 0, to.y - at.y)
 	origin.position.y = ground
-
-	# Footsteps: quiet when slow, silent when low
-	noise = 0.0
-	stepped = false
-	if speed > 0.0:
-		_since += speed * delta
-		if _since > STRIDE:
-			_since = 0.0
-			stepped = true
-			noise = 0.0 if low else 4.5 if speed > 1.3 else 1.8
-	else:
-		_since = STRIDE * 0.6
 
 
 ## Stands the player at a spot, facing `turn` (0 looks north).

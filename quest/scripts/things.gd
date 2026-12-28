@@ -1,11 +1,11 @@
 class_name Things
 extends Node3D
-## Everything on a floor that can be moved. Big things are pushed by walking against
-## them, dragged, or lifted if they're light; small ones are picked up, thrown, and land
-## on whatever is under them. All of it that came with the building is one mesh, moved
-## by a small picture that the shader reads, so it costs one draw call.
+## Everything on a floor that can be moved: small things and cartons are picked up, thrown,
+## and fall as bodies.gd works out; guards kick chairs aside. All of it that came with the
+## building is one mesh, moved by a small picture that the shader reads, so it costs one
+## draw call.
 
-signal heard(at: Vector3, radius: float, which: String, volume: float)  # something scrapes, falls or breaks the silence
+signal heard(at: Vector3, radius: float, which: String, volume: float)  # something falls or breaks the silence
 signal found(t: Thing)  # a hidden thing is in someone's hand for the first time
 signal hit(by: Thing, whom: Guard, from: Vector3)
 signal bagged(t: Thing)  # let go of, and not to be lost
@@ -13,12 +13,10 @@ signal lost(t: Thing)  # fell where nobody can get it
 
 const REACH := 2.0  # metres, for pointing at small things
 const CLOSE := 0.11
-const FALL := 9.8
 const THROW := 1.25  # a throw in VR feels weak without a little help
-const LOUD := {"paper": 0.0, "note": 0.0, "map": 0.0, "card": 0.0, "wad": 4.0, "pen": 5.0, "key": 5.5, "slippers": 3.5, "stapler": 7.0, "trophy": 7.5, "mug": 8.0, "can": 8.0}  # metres, at a good throw
-const SOUNDS := {"paper": "paper", "note": "paper", "map": "paper", "wad": "wad", "pen": "tick", "key": "tick", "slippers": "thud", "stapler": "clatter", "trophy": "clatter", "mug": "clink", "can": "clatter"}
-const SCRAPES := {"chair": 2.6, "bin": 2.0, "plant": 2.5, "carton": 2.2, "files": 5.5, "cabinet": 6.0, "cooler": 5.5}  # metres
-const BOUNCE := {"wad": 0.3, "paper": 0.0, "note": 0.0, "map": 0.0, "slippers": 0.1}
+const FAR_OFF := 0.7  # metres from the hand, at which something that's stuck slips out of it
+const LOUD := {"paper": 0.0, "note": 0.0, "map": 0.0, "card": 0.0, "wad": 4.0, "pen": 5.0, "key": 5.5, "slippers": 3.5, "stapler": 7.0, "trophy": 7.5, "mug": 8.0, "can": 8.0, "carton": 7.0}  # metres, at a good throw
+const SOUNDS := {"paper": "paper", "note": "paper", "map": "paper", "wad": "wad", "pen": "tick", "key": "tick", "slippers": "thud", "stapler": "clatter", "trophy": "clatter", "mug": "clink", "can": "clatter", "carton": "thud"}
 
 var level: Level
 var building: Building
@@ -26,7 +24,7 @@ var guards: Array[Guard] = []
 var hands: Array[Hand] = []
 var carriers: Array[Carrier] = []
 var keep := Callable()  # (thing) -> bool: it's let go of over the bag
-var quiet := 1.0  # part of the usual noise, while the player is low
+var bodies := Bodies.new()
 
 var _mesh := MeshInstance3D.new()
 var _image: Image
@@ -36,20 +34,19 @@ var _count := 0  # in the mesh
 var _first: PackedFloat32Array = []  # how bright it was where each stood at first
 var _blobs := MultiMeshInstance3D.new()
 var _big: Array[Thing] = []
-var _air: Array[Thing] = []  # flying or falling
-var _speeds := {}  # thing -> Vector3
-var _twists := {}  # thing -> Vector3, radians a second
-var _still := {}  # pushed thing -> seconds since it last moved
-var _rolled := {}  # thing -> metres since the last noise
-var _pulse := 0.0
+var _covered: Array[Thing] = []  # hidden under something
+var _moving := {}  # thing -> true, those shown last frame that may since have come to rest
 
 
 ## The handle that a hand takes: it's put on whatever is nearest, just before.
 class Carrier extends Grip:
 	var thing: Thing
-	var from := Transform3D()  # of the thing, as seen from the hand
-	var spot := Vector2.ZERO  # where on a big thing it's held
-	var trail: Array = []  # [time, place], for throwing
+	var from := Transform3D()  # of a carton, as seen from the hand
+	var want := Transform3D()  # where the hand has it
+	var since := 0.0  # seconds in the hand
+	var afar := false  # taken by pointing
+	var leapt := false  # the player was moved, and this goes along
+	var trail: Array = []  # [time, place, turn], for throwing
 	var fresh := false  # not both buttons yet, for crumpling
 
 	func away(at: Vector3) -> float:  # puzzles go first
@@ -67,10 +64,19 @@ func setup(from: Level, rooms: Building, with: Array[Hand], who: Array[Guard]) -
 		c.on_take = _take.bind(c)
 		c.on_hold = _hold.bind(c)
 		c.on_drop = _drop.bind(c)
-		c.on_far = func(hand: Hand) -> void: c.take(hand)
+		c.on_far = func(hand: Hand) -> void:
+			c.afar = true
+			c.take(hand)
 		c.glow = func(on: bool) -> void: _glow(c.thing, on)
 		add_child(c)
 		carriers.append(c)
+	bodies.setup(level, guards, hands)
+	bodies.struck.connect(_on_struck)
+	bodies.hit.connect(func(t: Thing, whom: Guard, at: Vector3) -> void:
+		heard.emit(t.place, LOUD.get(t.k, 4.0) * 0.6, SOUNDS.get(t.k, "tick"), -8.0)
+		hit.emit(t, whom, at))
+	bodies.lost.connect(func(t: Thing) -> void: lost.emit(t))
+	add_child(bodies)
 	_count = level.things.size()
 	if _count == 0 or rooms._things.is_empty():
 		return self
@@ -127,10 +133,18 @@ func _shade(t: Thing) -> void:
 	var i := _big.find(t)
 	if i < 0:
 		return
-	var under: float = level.below(t.place, t)[0] if t.held_by or t in _air else t.place.y
-	var fade := clampf(1.0 - (t.place.y - under), 0.0, 1.0)
+	var at := t.place
+	var turned := t.turn
+	var size := t.size
+	if t.loose and t.spin.y.y < 0.98:  # it lies on its side, or stands on a corner
+		var b := t.box_now()
+		at = Vector3(b.get_center().x, b.position.y, b.get_center().z)
+		size = b.size
+		turned = 0.0
+	var under: float = level.below(at + Vector3.UP * 0.05, t)[0] if t.loose else at.y
+	var fade := clampf(1.0 - (at.y - under), 0.0, 1.0)
 	var wide := 0.0 if t.gone else (1.16 if t.k != "chair" else 0.95) * fade
-	_blobs.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, t.turn) * Basis.from_scale(Vector3(t.size.x * wide + 0.001, 1, t.size.z * wide + 0.001)), Vector3(t.place.x, under + 0.004 + i % 5 * 0.0004, t.place.z)))
+	_blobs.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.UP, turned) * Basis.from_scale(Vector3(size.x * wide + 0.001, 1, size.z * wide + 0.001)), Vector3(at.x, under + 0.004 + i % 5 * 0.0004, at.z)))
 
 
 func _write(t: Thing, glow := 0.0) -> void:
@@ -164,6 +178,7 @@ func add(item: Dictionary, at: Vector3, turn := 0.0) -> Thing:
 	t.node = Models.make(item, item.get("level", level))
 	add_child(t.node)
 	level.add_thing(t)
+	bodies.add(t)
 	_write(t)
 	return t
 
@@ -177,8 +192,11 @@ func hide_finds(list: Array, already: Array) -> void:
 		for u in level.things:
 			if u != t and u.n >= 0 and u.k == ("paper" if f.under == "sheet" else "carton") and Vector2(u.place.x - t.place.x, u.place.z - t.place.z).length() < 0.03 and absf(u.place.y - t.place.y) < 0.02:
 				t.cover = u
+				bodies.hide_thing(t, true)
+				_covered.append(t)
 				if f.under == "sheet":  # so that it doesn't show through
 					u.place.y += 0.005
+					bodies.put(u)
 					_write(u)
 
 
@@ -190,7 +208,9 @@ func remove(t: Thing) -> void:
 			c.drop()
 			c.on_drop = _drop.bind(c)
 			c.thing = null
-	_air.erase(t)
+	bodies.remove(t)
+	_covered.erase(t)
+	_moving.erase(t)
 	level.remove_thing(t)
 	if t.node:
 		t.node.queue_free()
@@ -229,7 +249,7 @@ func aim() -> void:
 		_around.clear()
 		var here := get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() else hands[0].palm
 		for t in level.things:
-			if not t.gone and t.place.distance_squared_to(here) < 12.0:
+			if not t.gone and t.can_lift() and t.place.distance_squared_to(here) < 12.0:
 				_around.append(t)
 	for i in hands.size():
 		var hand := hands[i]
@@ -252,7 +272,11 @@ func aim() -> void:
 
 
 func _can_take(t: Thing) -> bool:
-	return not t.gone and t.held_by == null and not (t.cover and not t.cover.gone and t.cover.held_by == null and t.cover.place.distance_to(t.place) < 0.13)
+	return not t.gone and t.held_by == null and t.can_lift() and not _is_covered(t)
+
+
+func _is_covered(t: Thing) -> bool:
+	return t.cover and not t.cover.gone and t.cover.held_by == null and t.cover.place.distance_to(t.place) < 0.13
 
 
 func _nearest(hand: Hand) -> Thing:
@@ -303,29 +327,22 @@ func _take(hand: Hand, c: Carrier) -> void:
 	if t == null:
 		c.drop()
 		return
-	_air.erase(t)
-	level._put_on(t, null)
+	t.spin = t.pose().basis
+	level.loosen(t)
 	t.held_by = hand
-	t.kicked = false
 	c.trail.clear()
 	c.fresh = true
-	if t.is_big():
-		var yaw := _yaw(hand)
-		c.from = Transform3D(Basis(Vector3.UP, t.turn - yaw), (t.place - hand.palm).rotated(Vector3.UP, -yaw))
-		c.spot = (Vector2(hand.palm.x, hand.palm.z) - t.flat()).rotated(t.turn)
-		if t.is_heavy():
-			level.rest_thing(t)
-	else:
-		t.loose = true
+	c.since = 0.0
+	c.want = t.pose()
+	c.from = hand.aim.global_transform.affine_inverse() * c.want
+	bodies.take(t, c.afar)
+	c.afar = false
+	_moving[t] = true
+	if not t.is_big():
 		heard.emit(t.place, 0.0, "paper" if t.k in ["paper", "note", "map"] else "tick", -14.0)
-		if t.find.has("id") and not t.find.get("known", false):
-			t.find.known = true
-			found.emit(t)
-
-
-static func _yaw(hand: Hand) -> float:
-	var ahead := -hand.aim.global_basis.z
-	return atan2(-ahead.x, -ahead.z) if Vector2(ahead.x, ahead.z).length() > 0.2 else 0.0
+	if t.find.has("id") and not t.find.get("known", false):
+		t.find.known = true
+		found.emit(t)
 
 
 func _hold(hand: Hand, delta: float, c: Carrier) -> void:
@@ -333,8 +350,9 @@ func _hold(hand: Hand, delta: float, c: Carrier) -> void:
 	if t == null:
 		return
 	c.global_position = t.place
-	if t.is_big():
-		_drag(t, hand, delta, c)
+	c.since += delta
+	if t.is_big():  # as it was taken
+		_carry(c, t, hand.aim.global_transform * c.from, delta)
 		return
 	if t.k == "paper" and hand.pinching and hand.gripping:
 		if not c.fresh:
@@ -356,13 +374,43 @@ func _hold(hand: Hand, delta: float, c: Carrier) -> void:
 		at -= a.z * 0.035
 	else:
 		at -= a.y * t.size.y * 0.5
-	var k := minf(delta * 25.0, 1.0)
-	t.spin = Basis(t.spin.orthonormalized().get_rotation_quaternion().slerp(turn.orthonormalized().get_rotation_quaternion(), k)) if t.loose else turn
-	t.place = t.place.lerp(at, k)
-	c.trail.append([_clock, t.place])
+	_carry(c, t, Transform3D(turn.orthonormalized(), at), delta)
+
+
+## The thing eases into the hand and then stays in it, unless something is in its way.
+func _carry(c: Carrier, t: Thing, to: Transform3D, delta: float) -> void:
+	var k := 1.0 if c.since > 0.3 or c.leapt else minf(delta * 25.0, 1.0)
+	var before := c.want.origin
+	c.want = Transform3D(Basis(c.want.basis.get_rotation_quaternion().slerp(to.basis.orthonormalized().get_rotation_quaternion(), k)), c.want.origin.lerp(to.origin, k))
+	c.trail.append([_clock, c.want.origin, c.want.basis])
 	if c.trail.size() > 7:
 		c.trail.pop_front()
+	if c.leapt:
+		c.leapt = false
+		c.trail.clear()
+		t.spin = c.want.basis
+		t.place = c.want.origin
+		bodies.put(t)
+	bodies.aim(t, c.want)
+	var now := bodies.pose_of(t)
+	var off := now.origin.distance_to(c.want.origin)
+	if off > FAR_OFF and c.since > 0.6:
+		c.drop()
+		return
+	# The body is a step behind the hand. Only when it's held back does that show.
+	var behind := smoothstep(0.012, 0.05, off - before.distance_to(c.want.origin) * 2.0)
+	t.spin = Basis(c.want.basis.get_rotation_quaternion().slerp(now.basis.get_rotation_quaternion(), behind))
+	t.place = c.want.origin.lerp(now.origin, behind)
+	if t.is_big():
+		level.file_thing(t)
+		_shade(t)
 	_write(t)
+
+
+## The player jumped or turned: what they hold comes along, instead of sweeping across the room.
+func leap() -> void:
+	for c in carriers:
+		c.leapt = c.held_by != null
 
 
 var _clock := 0.0
@@ -370,33 +418,9 @@ var _frame := 0
 var _around: Array[Thing] = []  # what a hand could get to
 
 
-## Big things follow the hand as well as walls and their own weight allow.
-func _drag(t: Thing, hand: Hand, delta: float, c: Carrier) -> void:
-	var p := Vector2(hand.palm.x, hand.palm.z)
-	if t.is_heavy() or t.k == "chair":
-		var grabbed := t.flat() + c.spot.rotated(-t.turn)
-		var by := p - grabbed
-		if by.length() > 0.7:
-			c.drop()
-			return
-		if by.length() > 0.004:
-			level.nudge(t, by.limit_length((Level.HEAVY_SPEED if t.is_heavy() else 2.5) * delta), grabbed)
-		return
-	var yaw := _yaw(hand)
-	var want := hand.palm + c.from.origin.rotated(Vector3.UP, yaw)
-	if want.distance_to(t.place) > 0.9:
-		c.drop()
-		return
-	var to := t.place.lerp(want, minf(delta * 14.0, 1.0))
-	to.y = maxf(to.y, 0.0)
-	var turned := lerp_angle(t.turn, yaw + c.from.basis.get_euler().y, minf(delta * 10.0, 1.0))
-	for way: Array in [[to, turned], [to, t.turn], [Vector3(t.place.x, to.y, t.place.z), t.turn], [Vector3(to.x, t.place.y, t.place.z), t.turn], [Vector3(t.place.x, t.place.y, to.z), t.turn]]:
-		if level.shift(t, way[0], way[1]):
-			break
-
-
 func _crumple(t: Thing) -> void:
 	heard.emit(t.place, 1.2, "crumple", -4.0)
+	bodies.remove(t)
 	t.k = "wad"
 	t.size = Models.SIZES.wad
 	if t.node:
@@ -408,6 +432,8 @@ func _crumple(t: Thing) -> void:
 		t.n = -1
 	t.node = Models.make({"k": "wad"})
 	add_child(t.node)
+	bodies.add(t)
+	bodies.take(t)
 	_write(t)
 
 
@@ -418,166 +444,89 @@ func _drop(_hand: Hand, c: Carrier) -> void:
 	if t == null or t.gone:
 		return
 	t.held_by = null
-	if t.is_big():
-		t.soft = true
-		if t.is_heavy():
-			level.rest_thing(t)
-		if t.place.y > 0.01:
-			_speeds[t] = Vector3.ZERO
-			_air.append(t)
-		return
 	if t.find.has("id") or keep.is_valid() and keep.call(t):
 		bagged.emit(t)
 		return
 	var v := Vector3.ZERO
+	var twist := Vector3.ZERO
 	if c.trail.size() > 2:
 		var first: Array = c.trail[0]
 		var last: Array = c.trail[-1]
-		v = (last[1] - first[1]) / maxf(last[0] - first[0], 0.001)
+		var long := maxf(last[0] - first[0], 0.001)
+		v = (last[1] - first[1]) / long
+		var by := ((last[2] as Basis) * (first[2] as Basis).inverse()).get_rotation_quaternion()
+		if by.w < 0.0:
+			by = -by
+		if by.get_angle() > 0.01:
+			twist = by.get_axis() * by.get_angle() / long
 	var eye: Vector3 = get_viewport().get_camera_3d().global_position if get_viewport().get_camera_3d() else t.place
 	if not level.sees(eye, t.place, true) and eye.distance_to(t.place) < 2.0:  # not through a wall
 		var stop := level.strike(eye, t.place)
 		if not stop.is_empty():
 			t.place = (stop[0] as Vector3).lerp(eye, 0.1)
 			v = Vector3.ZERO
-	throw(t, v * THROW if v.length() > 0.6 else v * 0.5)
+	if t.is_big():
+		v *= 0.7
+	elif v.length() > 0.6:
+		v *= THROW
+	throw(t, v, twist)
 
 
-func throw(t: Thing, v: Vector3) -> void:
-	t.loose = true
-	_speeds[t] = v
-	_twists[t] = Vector3(v.z, 0.6 * v.length(), -v.x) * (1.0 if v.length() > 0.8 else 0.0) * 2.0
-	if not t in _air:
-		_air.append(t)
+## Lets go of something at a speed, from where it is.
+func throw(t: Thing, v: Vector3, twist := Vector3.ZERO) -> void:
+	if not t.loose:
+		t.spin = t.pose().basis
+		level.loosen(t)
+	bodies.put(t)
+	bodies.let_go(t, v, twist.limit_length(20.0))
+	_moving[t] = true
+
+
+func _on_struck(t: Thing, speed: float) -> void:
+	var share := clampf(speed / 4.5, 0.15, 1.2)
+	var by_guard := t.held_by == null and guards.any(func(g: Guard) -> bool: return Vector2(g.position.x - t.place.x, g.position.z - t.place.z).length() < 0.6)
+	heard.emit(t.place, 0.0 if by_guard else LOUD.get(t.k, 4.0) * share, SOUNDS.get(t.k, "tick"), linear_to_db(share) - 2.0)
 
 
 # ------------------------------------------------------------------ every frame
 
-func update(delta: float, head: Vector3) -> void:
+func update(delta: float, _head: Vector3) -> void:
 	_clock += delta
-	_pulse -= delta
-	for t: Thing in _air.duplicate():
-		if t.is_big():
-			_sink(t, delta)
-		else:
-			_fly(t, delta)
-	level.settle_things(Vector2(head.x, head.z), Walker.RADIUS)
-	for t in level.stirred:
+	for t: Thing in _covered.duplicate():
+		if not _is_covered(t):
+			_covered.erase(t)
+			bodies.hide_thing(t, false)
+	for t: Thing in bodies.moving():
+		_moving[t] = true
+	for t: Thing in _moving.keys():
+		if not bodies.has(t):
+			_moving.erase(t)
+		elif t.held_by == null:
+			_follow(t)
+			if not bodies.is_moving(t):  # it has come to rest, and this was the last look
+				_moving.erase(t)
+	for t in level.stirred:  # by a guard's foot, with what lay on it
+		bodies.put(t)
 		_write(t)
-		if not t.is_big():
-			continue
 		_shade(t)
-		if not t in _air and t.on == null and (t.place.y < 0.05):
-			_rolled[t] = _rolled.get(t, 0.0) + 1.0
-			_still[t] = 0.0
 	level.stirred.clear()
-	for t: Thing in _still.keys():
-		_still[t] += delta
-		if _still[t] <= delta * 1.5 and _pulse <= 0.0 and _rolled.get(t, 0.0) > 3.0:
-			_pulse = 0.32
-			_rolled[t] = 0.0
-			heard.emit(t.place, 0.0 if t.kicked else SCRAPES.get(t.k, 2.0) * quiet, "roll" if t.k == "chair" else "scrape", (-2.0 if t.is_heavy() else -10.0) + linear_to_db(quiet))
-		if _still[t] > 0.35:
-			_still.erase(t)
-			_rolled.erase(t)
-			level.rest_thing(t)
 	if _dirty:
 		_dirty = false
 		_places.update(_image)
 
 
-## A lifted carton that was let go of comes straight down.
-func _sink(t: Thing, delta: float) -> void:
-	var v: float = _speeds[t].y - FALL * delta
-	var under := [0.0, null]
-	var h := t.half() * 0.8
-	for q: Vector2 in [Vector2.ZERO, h, -h, Vector2(h.x, -h.y), Vector2(-h.x, h.y)]:
-		var p := t.flat() + q.rotated(-t.turn)
-		var got := level.below(Vector3(p.x, t.place.y + 0.02, p.y), t)
-		if got[0] > under[0] or q == Vector2.ZERO:
-			under = got if got[0] >= under[0] else under
-	var y := t.place.y + v * delta
-	_speeds[t] = Vector3(0, v, 0)
-	if y <= under[0]:
-		_air.erase(t)
-		_speeds.erase(t)
-		level.place_thing(t, Vector3(t.place.x, under[0], t.place.z), t.turn)
-		level._put_on(t, under[1])
-		if v < -0.6:
-			heard.emit(t.place, clampf(-v * 2.2, 2.0, 7.0), "thud", clampf(-14.0 - v * 3.0, -12.0, 0.0))
-	else:
-		level.place_thing(t, Vector3(t.place.x, y, t.place.z), t.turn)
-
-
-## Small things bounce off walls and come to rest on top of something.
-func _fly(t: Thing, delta: float) -> void:
-	var v: Vector3 = _speeds[t]
-	var flutter: bool = t.k in ["paper", "note", "map"]
-	v.y -= FALL * delta
-	if flutter:
-		v *= 1.0 - minf(delta * 3.5, 1.0)
-		v.y = maxf(v.y, -1.1)
-	var left := delta
-	for again in 3:
-		var to := t.place + v * left
-		var whom := _guard_between(t.place, to)
-		if whom:
-			heard.emit(t.place, LOUD.get(t.k, 4.0) * 0.6, SOUNDS.get(t.k, "tick"), -8.0)
-			hit.emit(t, whom, t.place - v)
-			v = Vector3(-v.x * 0.2, 0.0, -v.z * 0.2)
-			break
-		var stop := level.strike(t.place, to)
-		if stop.is_empty():
-			t.place = to
-			break
-		var normal: Vector3 = stop[1]
-		var speed := -v.dot(normal)
-		left *= 1.0 - clampf(t.place.distance_to(stop[0]) / maxf(t.place.distance_to(to), 0.0001), 0.0, 1.0)
-		t.place = (stop[0] as Vector3) + normal * 0.0015
-		_land(t, speed)
-		if normal.y > 0.5 and (speed < 1.3 or BOUNCE.get(t.k, 0.4) == 0.0):
-			_rest(t, (stop[0] as Vector3).y, stop[2])
+## Shows a thing where its body is. One that only settled a little stays as it was.
+func _follow(t: Thing) -> void:
+	var now := bodies.pose_of(t)
+	if not t.loose:
+		var was := t.pose()
+		if now.origin.distance_to(was.origin) < 0.02 and now.basis.y.dot(was.basis.y) > 0.99 and now.basis.x.dot(was.basis.x) > 0.99:
 			return
-		v = (v - normal * v.dot(normal)) * 0.7 + normal * speed * BOUNCE.get(t.k, 0.4)
-		_twists[t] = _twists.get(t, Vector3.ZERO) * 0.6
-	_speeds[t] = v
-	var twist: Vector3 = _twists.get(t, Vector3.ZERO)
-	if twist.length() > 0.01:
-		t.spin = Basis(twist.normalized(), twist.length() * delta) * t.spin
-	elif flutter:
-		t.spin = Basis(t.spin.get_rotation_quaternion().slerp(Quaternion(Vector3.UP, _heading(t.spin)), minf(delta * 5.0, 1.0)))
+		level.loosen(t)
+	t.spin = now.basis
+	t.place = now.origin
+	t.turn = atan2(now.basis.z.x, now.basis.z.z) if Vector2(now.basis.z.x, now.basis.z.z).length() > 0.1 else t.turn
+	if t.is_big():
+		level.file_thing(t)
+		_shade(t)
 	_write(t)
-	if t.place.y < -0.5 or t.place.x < -1.0 or t.place.x > level.size.x + 1.0:
-		_air.erase(t)
-		lost.emit(t)
-
-
-func _land(t: Thing, speed: float) -> void:
-	if speed > 0.5:
-		var share := clampf(speed / 4.5, 0.15, 1.2)
-		heard.emit(t.place, LOUD.get(t.k, 4.0) * share, SOUNDS.get(t.k, "tick"), linear_to_db(share) - 2.0)
-
-
-static func _heading(b: Basis) -> float:
-	return atan2(b.z.x, b.z.z) if Vector2(b.z.x, b.z.z).length() > 0.1 else atan2(-b.y.x, -b.y.z)
-
-
-func _rest(t: Thing, y: float, under: Thing) -> void:
-	_air.erase(t)
-	_speeds.erase(t)
-	_twists.erase(t)
-	t.turn = _heading(t.spin)
-	t.loose = false
-	t.place.y = y + (0.001 + randf() * 0.0015 if t.size.y < 0.005 else 0.0)
-	level._put_on(t, under)
-	_write(t)
-	if t.place.z < -0.2 or t.place.z > level.size.y + 0.2:  # on the stairs, or in the street
-		lost.emit(t)
-
-
-func _guard_between(a: Vector3, b: Vector3) -> Guard:
-	for g in guards:
-		var near := Geometry3D.get_closest_point_to_segment(Vector3(g.position.x, clampf(a.y, 0.0, 1.8), g.position.z), a, b)
-		if near.y < 1.85 and Vector2(near.x - g.position.x, near.z - g.position.z).length() < 0.24:
-			return g
-	return null

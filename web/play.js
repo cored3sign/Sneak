@@ -1,10 +1,11 @@
 // A game on a phone: letting the headset in, starting, and the papers.
-import { blueprint, moveLive, lockList, locks, fuseDiagram, symbolChart, alarmManual } from "./drawings.js";
+import { blueprint, isTall, moveLive, lockList, locks, fuseDiagram, symbolChart, alarmManual } from "./drawings.js";
 import { makeZoomable } from "./zoom.js";
 import { keepAlive, retryDelay } from "./alive.js";
 import { savedName, saveName, savedGame, saveGame, savedOptions, saveOptions, savedNotes, saveNotes } from "./memory.js";
 import { makeSetup } from "./setup.js";
 import { makeNotes } from "./notes.js";
+import { keepLandscape } from "./turn.js";
 
 const $ = (id) => document.getElementById(id);
 const id = location.pathname.split("/").pop();
@@ -62,6 +63,7 @@ function showPeople({ quest, phones }) {
 if (host) {
   for (const x of ["host-keys", "code-line", "start", "again", "options"]) $(x).hidden = false;
   $("end-wait").hidden = true;
+  $("lobby").classList.add("hosting");
   $("qr").innerHTML = host.qr; // made by our own server
   $("code").textContent = `${host.code.slice(0, 3)} ${host.code.slice(3)}`;
 }
@@ -239,7 +241,7 @@ function layOut() {
     : papers.plan.guards.length ? game.rules.live ? "Red dashes are the guards’ rounds, and white letters show where they are now." : "Red dashes are the guards’ rounds, and a letter without dashes stays there. It isn’t where they are now, so ask." : "Nobody is on patrol on this floor.";
   $("alarm-room").textContent = papers.plan.gadgets.find((g) => g.type === "alarm").room;
   $("chart").innerHTML = symbolChart(papers.symbols, papers.chart);
-  $("plan").innerHTML = blueprint(papers.plan);
+  $("plan").innerHTML = blueprint(papers.plan, true, isTall(all.floors.map((p) => p.plan)));
   reset = makeZoomable($("plan"), $("plan").firstElementChild, (closer) => { $("whole").hidden = !closer; });
   $("whole").hidden = true;
 }
@@ -257,16 +259,18 @@ function open(sheet) {
     t.tabIndex = on ? 0 : -1;
     $(t.dataset.sheet).hidden = !on;
   }
+  $("key").hidden = sheet !== "building";
 }
 tabs.forEach((t, i) => {
   t.addEventListener("click", () => open(t.dataset.sheet));
   t.addEventListener("keydown", (e) => {
-    const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-    if (by) { const next = tabs[(i + by + tabs.length) % tabs.length]; open(next.dataset.sheet); next.focus(); }
+    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+    if (by) { e.preventDefault(); const next = tabs[(i + by + tabs.length) % tabs.length]; open(next.dataset.sheet); next.focus(); }
   });
 });
 
 // ---------------------------------------------------------------- coming in
+keepLandscape($("turn-it"));
 function enter(name) {
   saveName(name);
   if (!mine) saveGame({ id });

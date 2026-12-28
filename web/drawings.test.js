@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { blueprint, locks, lockList, CARDS, fuseDiagram, alarmManual, symbolChart, WIRES } from "./drawings.js";
+import { blueprint, isTall, locks, lockList, CARDS, fuseDiagram, alarmManual, symbolChart, WIRES } from "./drawings.js";
 import { dealMission, WIRES as COLORS } from "../server/mission.js";
 import { makeFloor, makeBuilding } from "../server/building/floor.js";
 
@@ -40,6 +40,26 @@ test("every paper is drawn from the mission", () => {
     for (const g of plan.gadgets) if (g.color) assert.ok(CARDS[g.color]);
   }
   assert.deepEqual(Object.keys(WIRES).sort(), [...COLORS].sort());
+});
+
+test("on its side, a plan has the same on it, and fits a wide screen better", () => {
+  const plans = floors.slice(1).map((x) => dealMission(x).papers.plan), box = (s) => s.match(/viewBox="([^"]*)"/)[1].split(" ").map(Number);
+  let wider = 0;
+  for (const plan of plans) {
+    const up = blueprint(plan), side = blueprint(plan, true, true), [, , w, h] = box(up), [x, y, w2, h2] = box(side);
+    assert.deepEqual([w2, h2], [h, w]);
+    wider += w2 - h2;
+    const words = (s) => [...s.matchAll(/<text[^>]*>([^<]*)</g)].map((m) => m[1]);
+    assert.deepEqual(words(side), words(up));
+    assert.ok(!side.includes("NaN") && !side.includes("undefined"));
+    // Every name is inside its room, and what's drawn is in the picture.
+    for (const [, cx, cz, id] of side.matchAll(/class="room"><g transform="rotate\(90 ([-\d.]+) ([-\d.]+)\)"><text class="number"[^>]*>(\d+)</g)) {
+      const [rx, rz, rw, rd] = plan.rooms.find((r) => String(r.id) === id).r;
+      assert.ok(+cx > rx && +cx < rx + rw && +cz > rz && +cz < rz + rd, id);
+      assert.ok(+cz > x && +cz < x + w2 && -cx > y && -cx < y + h2, id);
+    }
+  }
+  assert.equal(isTall(plans), wider > 0);
 });
 
 test("the list of locks names the right rooms, and ticks off open ones", () => {

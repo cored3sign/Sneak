@@ -159,11 +159,7 @@ func shoot() -> void:
 	g._draw_fan(g.position)
 	look(a + way * 0.3 + Vector3(0, 1.6, 0), g.position + Vector3(0, 1.1, 0), 75)
 	g._moves.advance(0.45)
-	game.hud.visible = true
-	game.hud.hear(1.8, 0.55)
-	game.hud.update(0.0, true)
 	await snap("corridor")
-	game.hud.visible = false
 	g.mode = Guard.Mode.AIM
 	g._moving = 0.0
 	g.position = a + way * 2.6

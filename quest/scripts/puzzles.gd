@@ -12,7 +12,7 @@ signal said(text: String)  # something to tell the player
 signal siren(at: Vector3)  # a wrong wire
 signal sounded(which: String)
 signal moved_door(at: Vector3)  # loud enough to be heard near by
-signal heard_door(at: Vector3)  # fell shut by itself
+signal heard_door(which: String, at: Vector3)  # fell shut, or a guard opens it
 
 const REACH := 2.0
 const NEAR := 9.0  # metres; things further away aren't drawn
@@ -313,7 +313,8 @@ func swing_to(id: String, angle: float) -> void:
 ## Opens a door, or shuts one that's open.
 func use_door(id: String) -> void:
 	var is_shut: bool = level.hinges(id).angle < Level.PASS and _doors[id].goal <= 0.0
-	sounded.emit("latch" if is_shut else "door")
+	if is_shut:  # the other way, it's heard when it falls shut
+		sounded.emit("latch")
 	moved_door.emit(_doors[id].hinge.global_position)
 	swing_to(id, level.hinges(id).wide if is_shut else 0.0)
 
@@ -325,7 +326,7 @@ func guard_door(id: String, on: bool) -> void:
 	if _doors[id].handle.held_by:
 		_doors[id].handle.drop()
 	if on and _doors[id].goal <= 0.0:
-		heard_door.emit(_doors[id].hinge.global_position)
+		heard_door.emit("door-open", _doors[id].hinge.global_position)
 	swing_to(id, level.hinges(id).wide if on else 0.0)
 
 
@@ -343,7 +344,7 @@ func _move_doors(delta: float, eye: Vector3) -> void:
 			if l.angle == d.goal:
 				d.goal = -1.0
 				if l.angle == 0.0:
-					heard_door.emit(d.hinge.global_position)
+					heard_door.emit("door", d.hinge.global_position)
 		elif l.angle > 0.05 and l.angle < Level.PASS:
 			# A half open door gives way to whoever comes from the side it swings away from.
 			var p := Vector2(eye.x, eye.z)

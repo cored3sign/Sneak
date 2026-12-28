@@ -415,6 +415,7 @@ func address_page() -> void:
 func play() -> void:
 	game = load("res://main.tscn").instantiate()
 	root.add_child(game)
+	Settings.comfort = false  # it walks with the stick
 	left = game.hands[0]
 	right = game.hands[1]
 	for hand in game.hands:

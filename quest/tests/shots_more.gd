@@ -27,7 +27,6 @@ func shoot() -> void:
 	game.status.visible = false
 	game.set_process(false)
 	game.veil.visible = false
-	game.hud.visible = false
 	var level: Level = game.level
 	var right: Hand = game.hands[1]
 	var left: Hand = game.hands[0]
@@ -160,8 +159,9 @@ func shoot() -> void:
 	var held := func(item: Dictionary) -> void:
 		hold(right, game.camera.global_transform * Vector3(0.06, -0.14, -0.33), game.camera.global_transform * Vector3(0.0, -0.05, -0.8), 1.0, 0.0)
 		var t: Thing = game.things.give(item, right)
-		for i in 60:
-			right.holding.hold(right, 0.05)
+		for i in 60:  # it's a body, and moves with the steps of physics
+			right.holding.hold(right, 1.0 / 72.0)
+			await physics_frame
 		await snap("held-" + item.k)
 		right.holding.on_drop = Callable()
 		right.holding.drop()

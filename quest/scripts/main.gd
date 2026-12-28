@@ -37,7 +37,6 @@ var hands: Array[Hand] = []
 var walker := Walker.new()
 var teleporter := Teleporter.new()
 var veil := Veil.new()
-var hud := Hud.new()
 var sounds := Sounds.new()
 var link := ServerLink.new()
 var finder := GameFinder.new()
@@ -50,7 +49,6 @@ var run := 0
 var shot := 0  # on this floor
 var rules := {}  # what the host chose, see web/options.js
 var bag: Array[Dictionary] = []  # what was found; keycards are in puzzles.gd
-var slippers := false  # wears them
 
 var _told: Array[String] = []  # every step of this run, as the server knows them
 var _extras: Array[String] = []  # finds and freed people of this run, as the server knows them
@@ -120,7 +118,8 @@ func _start_xr() -> void:
 	xr.session_begun.connect(func() -> void:
 		if REFRESH_RATE in xr.get_available_display_refresh_rates():
 			xr.display_refresh_rate = REFRESH_RATE
-			_refresh = REFRESH_RATE)
+			_refresh = REFRESH_RATE
+		Engine.physics_ticks_per_second = roundi(xr.display_refresh_rate))  # so that what's held doesn't judder
 
 
 ## If the headset can't hold 90 frames a second, 72 steady ones look better.
@@ -130,6 +129,7 @@ func _watch_speed(delta: float) -> void:
 	_slow_for = maxf(_slow_for + (delta if delta > 1.35 / _refresh else -delta * 0.5), 0.0)
 	if _slow_for > 2.0:
 		_refresh = 72.0
+		Engine.physics_ticks_per_second = 72
 		(XRServer.find_interface("OpenXR") as OpenXRInterface).display_refresh_rate = 72.0
 
 
@@ -147,7 +147,6 @@ func _build_world() -> void:
 	camera.far = 50.0
 	origin.add_child(camera)
 	camera.add_child(veil)
-	camera.add_child(hud)
 	add_child(sounds)
 	add_child(teleporter)
 
@@ -212,7 +211,7 @@ func _build_world() -> void:
 
 	laser = Shapes.block(self, Vector3(0.002, 0.002, 1.0), Shapes.paint(Color(0.55, 0.8, 1.0), 0.0, 1.0))
 	laser.visible = false
-	for node: Node in [veil, hud, status]:  # not for the security cameras
+	for node: Node in [veil, status]:  # not for the security cameras
 		for part: Node in [node] + node.find_children("*", "VisualInstance3D", true, false):
 			if part is VisualInstance3D:
 				part.layers = 2
@@ -283,7 +282,6 @@ func _leave_building() -> void:
 	teleporter.cancel()
 	walker.leave_stairs()
 	origin.position.y = 0.0
-	hud.visible = false
 	sounds.hum(false)
 	status.visible = false
 	Walker.put(origin, camera, LOBBY_AT, 0.0)
@@ -520,7 +518,7 @@ func _add_storey(plan: Dictionary, mesh: Array, done: Array) -> bool:
 	p.sounded.connect(func(which: String) -> void: sounds.play(which))
 	p.siren.connect(_on_siren)
 	p.moved_door.connect(func(at: Vector3) -> void: _noise(at, DOOR_NOISE))
-	p.heard_door.connect(func(at: Vector3) -> void: sounds.play_at("door", at))
+	p.heard_door.connect(func(which: String, at: Vector3) -> void: sounds.play_at(which, at))
 	p.deal(plan, s.level, s.building, done)
 	for walk: Dictionary in plan.guards:
 		var guard := Guard.new().setup(s.level, walk)
@@ -544,6 +542,7 @@ func _add_extras(s: Dictionary, plan: Dictionary, done: Array) -> void:
 	var mark := "%d:" % s.level.number
 	var known := _extras.filter(func(x: String) -> bool: return x.begins_with(mark)).map(func(x: String) -> String: return x.substr(2))
 	var t: Things = s.things
+	t.process_mode = Node.PROCESS_MODE_DISABLED  # its bodies aren't there until the player is
 	t.setup(s.level, s.building, hands, s.guards)
 	t.hide_finds(plan.get("finds", []), known)
 	t.keep = func(thing: Thing) -> bool: return pad.covers(thing.place) and not pad.is_full()
@@ -618,6 +617,7 @@ func _enter_storey() -> void:
 	computers = s.computers
 	for node: Node3D in [building, puzzles, things, s.lights, office] + computers:
 		node.visible = true
+	things.process_mode = Node.PROCESS_MODE_INHERIT
 	office.play(true)
 	for g: Node3D in guards + ([captive] if captive else []):
 		g.visible = true
@@ -683,7 +683,6 @@ func _watch_time() -> void:
 ## Where this floor starts, at first and after being shot: the locked room, or the stairs.
 func _wake() -> void:
 	state = State.PLAYING
-	hud.visible = true
 	var spawn: Dictionary = level.data.spawn
 	Walker.put(origin, camera, Level.to_place(spawn.at), deg_to_rad(spawn.turn))
 	walker.leave_stairs()
@@ -788,7 +787,7 @@ func _say(text: String, seconds := 4.5) -> void:
 
 func _hint(seconds: float) -> void:
 	_hints_left = seconds
-	hands[0].hint("Stick: walk\nCrouch down: silent\nTrigger: pinch\nGrip: hold, or in the air for your bag" if seconds > 0.0 else "")
+	hands[0].hint("%sTrigger: pinch\nGrip: hold, or in the air for your bag" % ("" if Settings.comfort else "Stick: walk\n") if seconds > 0.0 else "")
 	hands[1].hint("Stick forward: jump\nStick sideways: turn\nLift your finger off the trigger to point\nTrigger: pinch, or use what you point at\nGrip: hold, or in the air for your bag" if seconds > 0.0 else "")
 
 
@@ -935,7 +934,7 @@ func _open_pad(hand: Hand) -> void:
 	if state != State.PLAYING or pad.visible or _is_poking(hand):
 		return
 	pad.show_floor("Floor %d" % level.number)
-	pad.show_bag(_inventory(), slippers)
+	pad.show_bag(_inventory())
 	pad.open(hand, camera.global_transform)
 	status.visible = false  # it'd be in front
 	hand.pulse(0.3, 0.02)
@@ -964,11 +963,6 @@ func _pick(item: Dictionary) -> void:
 	var hand := pad.hand
 	if hand == null or state != State.PLAYING:
 		return
-	if item.k == "slippers":
-		slippers = not slippers
-		pad.show_bag(_inventory(), slippers)
-		_say("Soft slippers. Your steps are half as loud." if slippers else "You took the slippers off.")
-		return
 	pad.close()
 	if item.k == "card":
 		puzzles.give_card(item.color, hand)
@@ -984,7 +978,7 @@ func _on_bagged(t: Thing) -> void:
 	things.remove(t)
 	sounds.play("hover")
 	if pad.visible:
-		pad.show_bag(_inventory(), slippers)
+		pad.show_bag(_inventory())
 
 
 ## Hidden things are the player's for good once they've been in a hand.
@@ -996,14 +990,12 @@ func _on_found(t: Thing) -> void:
 		"note": _say("A code! Let go, and it goes into your bag. Hold grip in the air to open that.", 6.0)
 		"map": _say("A map. The crosses are things to find. It goes into your bag.", 6.0)
 		"key": _say("The master key. Hold it to a locked door, and it opens. It works once.", 7.0)
-		"slippers": _say("Soft slippers. Put them on from your bag: hold grip in the air.", 6.0)
 		_: _say("%s! One for the collection." % Models.title(t.find))
 
 
 ## What was found before, for a headset that comes back into the game.
 func _fill_bag(floors: Array) -> void:
 	bag.clear()
-	slippers = false
 	for f: Dictionary in floors:
 		for item: Dictionary in f.get("finds", []):
 			var id := "%d:%s" % [int(f.number), item.id]
@@ -1111,12 +1103,9 @@ func _process(delta: float) -> void:
 func _noise(at: Vector3, radius: float) -> void:
 	if state != State.PLAYING:
 		return
-	var most := radius / 14.0  # with nobody near
 	if absf(walker.ground) < 1.0:
 		for g in guards:
-			most = maxf(most, g.earshot(at, radius))
 			g.hear(at, radius)
-	hud.hear(radius, most)
 
 
 ## How close the player is to being shot, 0 to 1.
@@ -1129,6 +1118,7 @@ func _danger() -> float:
 
 func _play(delta: float) -> void:
 	var before := origin.global_position
+	var facing := origin.global_basis
 	var jumped := teleporter.update(hands[1], camera.global_position, level, walker)
 	var turn := Vector2.ZERO if teleporter.aiming else hands[1].stick
 	walker.update(delta, origin, camera, Vector2.ZERO if Settings.comfort else hands[0].stick, turn, level)
@@ -1137,25 +1127,17 @@ func _play(delta: float) -> void:
 		walker.stairs = teleporter.landing.stairs
 		origin.global_position.y += teleporter.landing.ground - walker.ground
 		walker.ground = teleporter.landing.ground
-		walker.stepped = true
-		walker.noise = 0.0 if walker.low else 3.0
 		hands[1].pulse()
-	if slippers:
-		walker.noise *= 0.5
 	for hand in hands:
 		hand.jump(origin.global_position - before)
+	if jumped or not origin.global_basis.is_equal_approx(facing):
+		things.leap()
 	if walker.stairs and walker.stairs.door == "exit" and walker.ground < -0.4:
 		puzzles.shut("exit")
 		if walker.ground < -1.0:
 			_go_down()
 	var head := camera.global_position
 	var here := absf(walker.ground) < 1.0  # not on the stairs, where no guard looks
-	if walker.stepped:
-		sounds.play("step", randf_range(0.9, 1.1))
-	if walker.noise > 0.0:
-		_noise(Vector3(head.x, 0, head.z), walker.noise)
-	hud.update(delta, walker.low)
-	things.quiet = 0.5 if walker.low else 1.0
 	things.update(delta, head)
 	_use_key()
 	storeys[0].lights.update(delta, head)

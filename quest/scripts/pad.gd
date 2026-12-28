@@ -120,8 +120,8 @@ func slot(i: int) -> RayButton: return _slots[i]
 func button(which: String) -> RayButton: return _buttons[which]
 
 
-## What's in the bag, with a picture of each. `worn` is what the player has on.
-func show_bag(items: Array[Dictionary], worn: bool) -> void:
+## What's in the bag, with a picture of each.
+func show_bag(items: Array[Dictionary]) -> void:
 	_items = items.slice(0, _slots.size())
 	for icon in _icons:
 		icon.queue_free()
@@ -133,10 +133,8 @@ func show_bag(items: Array[Dictionary], worn: bool) -> void:
 		if not b.visible:
 			continue
 		var item := _items[i]
-		var on: bool = worn and item.k == "slippers"
-		b.set_strong(on)
-		_names[i].text = Models.title(item) + ("\n(on)" if on else "")
-		_names[i].modulate = Color.WHITE if on else Color(0.05, 0.05, 0.05)
+		_names[i].text = Models.title(item)
+		_names[i].modulate = Color(0.05, 0.05, 0.05)
 		var icon := Node3D.new()
 		var model := Models.make(item, item.get("level"))
 		var box: Vector3 = Models.SIZES[item.k]

@@ -1,10 +1,10 @@
 class_name Sounds
 extends Node
-## Sounds that aren't at a place: the player's own steps, buttons and news. Guards and
-## doors have their own players and take streams from here. tools/make-sounds.mjs makes
-## the files.
+## Sounds that aren't at a place: buttons and news. Guards and
+## doors have their own players and take streams from here. tools/make-sounds.mjs and
+## tools/cut-sounds.mjs make the files.
 
-const LEVELS := {"step": -16.0, "hover": -22.0, "tap": -10.0, "hum": -25.0, "heart": -6.0, "latch": -12.0, "rattle": -8.0, "door": -8.0, "boot-up": -14.0}
+const LEVELS := {"hover": -22.0, "tap": -10.0, "hum": -25.0, "heart": -6.0, "latch": -12.0, "rattle": -8.0, "door": -8.0, "boot-up": -14.0}
 const LOOPS := ["hum", "ring", "beeper", "whistle", "muzak", "buzz"]
 const PLACES := 8  # at once
 

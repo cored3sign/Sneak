@@ -86,7 +86,7 @@ func update(delta: float) -> void:
 	if _t > 0.0:
 		return
 	_t = 0.4
-	var moved := level.things.filter(func(t: Thing) -> bool: return t.place.distance_squared_to(t.home) > MOVED * MOVED and t.is_big() and t.blocks() and not t.soft and t.on == null)
+	var moved := level.things.filter(func(t: Thing) -> bool: return t.place.distance_squared_to(t.home) > MOVED * MOVED and t.is_big() and t.blocks() and t.on == null and t.held_by == null)
 	for g in guards:
 		if not moved.is_empty() and g.is_idle():
 			_mind(g, moved)

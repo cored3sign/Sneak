@@ -10,7 +10,6 @@ const PLAIN := "way"  # what the ids of doors without a lock begin with
 const PASS := 0.8  # radians; a door open this far lets people through
 const WIDE := 1.6  # all the way, unless it can
 const FLAT := 2.95  # lie against the wall
-const HEAVY_SPEED := 0.35  # metres a second, for pushing a cabinet
 const CLIMB := 1.5  # things starting above this don't block walking
 
 var data := {}
@@ -76,8 +75,8 @@ func _init(from := {}) -> void:
 		_block(r, true)
 	for t in things:
 		if t.is_big():
-			_file_thing(t)
-			if t.is_heavy():
+			file_thing(t)
+			if t.stops():
 				t.marked = t.bounds()
 				_block(t.marked, true)
 	_stack()
@@ -225,7 +224,7 @@ func _leaf_fits(d: Dictionary, side: float, into: float, angle: float) -> bool:
 				if r.grow(0.015).has_point(p):
 					return false
 			for t in things:
-				if t.is_heavy() and t.push(p, 0.015) != p:
+				if t.stops() and t.push(p, 0.015) != p:
 					return false
 	return true
 
@@ -269,7 +268,7 @@ func _in_the_way(p: Vector2) -> bool:
 		if _solid[i].grow(GUARD_ROOM).has_point(p):
 			return true
 	for t: Thing in _things_at.get(c, []):
-		if t.is_heavy() and t.blocks() and t.place.y < 0.05 and t.bounds().grow(GUARD_ROOM).has_point(p):
+		if t.stops() and t.place.y < 0.05 and t.bounds().grow(GUARD_ROOM).has_point(p):
 			return true
 	for d: Dictionary in _doors.values():
 		if d.locked and d.rect.grow(GUARD_ROOM).has_point(p):
@@ -279,7 +278,7 @@ func _in_the_way(p: Vector2) -> bool:
 
 # ------------------------------------------------------------------ things that move
 
-func _file_thing(t: Thing) -> void:
+func file_thing(t: Thing) -> void:
 	for c in t.patches:
 		_things_at[c].erase(t)
 	t.patches.clear()
@@ -319,9 +318,24 @@ func add_thing(t: Thing) -> void:
 func remove_thing(t: Thing) -> void:
 	_put_on(t, null)
 	t.gone = true
-	_file_thing(t)
-	if t.is_heavy():
+	file_thing(t)
+	if t.marked.has_area():
 		_mark_again(t.marked)
+
+
+## A carton that has been lifted or knocked over is no longer in anybody's way.
+func loosen(t: Thing) -> void:
+	t.loose = true
+	_put_on(t, null)
+	for r: Thing in t.riders.duplicate():
+		_put_on(r, null)
+	if t.marked.has_area():
+		_mark_again(t.marked)
+		t.marked = Rect2()
+
+
+func hard() -> Array[AABB]: return _hard
+func door_ids() -> Array: return _doors.keys()
 
 
 ## How deep a big thing would be in a wall, a desk, a shut door or another big thing.
@@ -358,28 +372,21 @@ func place_thing(t: Thing, at: Vector3, turned: float) -> void:
 	t.place = at
 	t.turn = turned
 	if t.is_big():
-		_file_thing(t)
+		file_thing(t)
 	if not t in stirred:
 		stirred.append(t)
 	for r in t.riders:
 		place_thing(r, at + (r.place - from).rotated(Vector3.UP, by), r.turn + by)
 
 
-## Someone walks against the furniture. Light things go along, heavy ones slowly.
-## Guards mind neither what they kick aside nor the noise of it.
-func shove(p: Vector2, radius: float, delta: float, by_guard := false) -> void:
+## A guard who walks into a chair kicks it aside, without minding the noise.
+func kick(p: Vector2, radius: float) -> void:
 	for t: Thing in _things_at.get(Vector2i((p / PATCH).floor()), []).duplicate():
-		if not t.blocks() or t.soft or t.on or t.place.y > 0.05:
+		if t.k != "chair" or not t.blocks() or t.on:
 			continue
 		var out := t.push(p, radius)
-		if out == p:
-			continue
-		var by := p - out
-		if by_guard and t.is_heavy():
-			continue
-		t.kicked = by_guard
-		nudge(t, by.limit_length(HEAVY_SPEED * delta) if t.is_heavy() else by, t.near(p))
-		if by_guard:
+		if out != p:
+			nudge(t, p - out, t.near(p))
 			t.home = t.place
 
 
@@ -389,30 +396,6 @@ func nudge(t: Thing, by: Vector2, at: Vector2) -> bool:
 	var twist := clampf(arm.cross(by) / (arm.length_squared() + 0.06), -0.2, 0.2)
 	for way: Array in [[by, twist], [by, 0.0], [Vector2(by.x, 0), 0.0], [Vector2(0, by.y), 0.0]]:
 		if way[0].length() > 0.0002 and shift(t, t.place + Vector3(way[0].x, 0, way[0].y), t.turn - way[1]):
-			return true
-	return false
-
-
-## Something heavy came to rest, so guards have to walk round it.
-func rest_thing(t: Thing) -> void:
-	if t.is_heavy():
-		_mark_again(t.marked)
-		t.marked = t.bounds()
-		_mark_again(t.marked)
-
-
-## Lets the player step out of what was put down on them.
-func settle_things(p: Vector2, radius: float) -> void:
-	for t: Thing in _things_at.get(Vector2i((p / PATCH).floor()), []):
-		if t.soft and t.push(p, radius) == p:
-			t.soft = false
-
-
-## Something heavy on the way that a guard has to go round.
-func heavy_ahead(p: Vector2, dir: Vector2) -> bool:
-	var to := p + dir * 0.35
-	for t: Thing in _things_at.get(Vector2i((to / PATCH).floor()), []):
-		if t.is_heavy() and t.blocks() and t.place.y < 0.05 and t.push(to, 0.2) != to:
 			return true
 	return false
 
@@ -477,9 +460,8 @@ func strike(a: Vector3, b: Vector3) -> Array:
 
 # ------------------------------------------------------------------ walking and looking
 
-## Pushes a round body out of walls and furniture. Someone who lands from a jump kicks
-## light things aside, so those don't count then.
-func slide(p: Vector2, radius: float, light := true) -> Vector2:
+## Pushes a round body out of walls and furniture.
+func slide(p: Vector2, radius: float) -> Vector2:
 	for again in 3:
 		var moved := false
 		for i: int in _solid_at.get(Vector2i((p / PATCH).floor()), PackedInt32Array()):
@@ -487,7 +469,7 @@ func slide(p: Vector2, radius: float, light := true) -> Vector2:
 			moved = moved or q != p
 			p = q
 		for t: Thing in _things_at.get(Vector2i((p / PATCH).floor()), []):
-			if t.soft or not t.blocks() or t.place.y >= CLIMB or not (light or t.is_heavy()):
+			if not t.stops() or t.place.y >= CLIMB:
 				continue
 			var q := t.push(p, radius)
 			moved = moved or q != p
@@ -536,7 +518,7 @@ func clear_way(a: Vector2, b: Vector2) -> bool:
 		if AABB(Vector3(g.position.x, 0, g.position.y), Vector3(g.size.x, 1, g.size.y)).intersects_segment(from, to):
 			return false
 	for t in things:
-		if t.is_heavy() and t.blocks() and t.place.y < 0.05:
+		if t.stops() and t.place.y < 0.05:
 			var g := t.bounds().grow(GUARD_ROOM - 0.02)
 			if AABB(Vector3(g.position.x, 0, g.position.y), Vector3(g.size.x, 1, g.size.y)).intersects_segment(from, to):
 				return false
@@ -574,8 +556,8 @@ func _hides(d: Dictionary, from: Vector3, to: Vector3) -> bool:
 
 
 ## Where a jump from a towards b ends: at b, or short of whatever stands in between
-## that's higher than a desk, and never inside something. Things that can be moved don't
-## stop it.
+## that's higher than a desk, and never inside something. It goes over furniture that's
+## in the building's list of things.
 func land(a: Vector2, b: Vector2, radius: float) -> Vector2:
 	var from := Vector3(a.x, 1.0, a.y)
 	var to := Vector3(b.x, 1.0, b.y)
@@ -595,8 +577,8 @@ func land(a: Vector2, b: Vector2, radius: float) -> Vector2:
 	var end := Vector2(to.x, to.z)
 	if end != b:
 		end = a + (end - a).limit_length(maxf(end.distance_to(a) - radius, 0.0))
-	end = slide(end, radius, false)
-	return end if slide(end, radius, false).distance_to(end) < 0.02 and sees(from, Vector3(end.x, 1.0, end.y), true) else a
+	end = slide(end, radius)
+	return end if slide(end, radius).distance_to(end) < 0.02 and sees(from, Vector3(end.x, 1.0, end.y), true) else a
 
 
 ## The walls near a spot, for look_along().

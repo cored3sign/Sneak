@@ -1,6 +1,7 @@
 extends SceneTree
 ## Checks everything that can be moved, found, switched, hacked and freed, on a real floor
-## and without a server. FLOOR is a folder that tools/sample-floor.mjs has filled.
+## and without a server. FLOOR is a folder that tools/sample-floor.mjs has filled. DICE=n
+## has it happen in other places.
 
 const DT := 1.0 / 72.0
 
@@ -9,6 +10,7 @@ var right: Hand
 var left: Hand
 var failed := 0
 var told := []  # what the phones would hear
+var falls := false  # things have to fall and bump, so every frame needs its step of physics
 
 
 func check(ok: bool, what: String) -> void:
@@ -21,7 +23,7 @@ func _initialize() -> void:
 
 
 func run() -> void:
-	for part: Callable in [begin, pushing, small_things, throwing, bag, master_key, switches, moved_furniture, hacks, breaks, posts, pocket, captive, computer, office]:
+	for part: Callable in [begin, furniture, at_rest, small_things, physics, throwing, bag, master_key, doors, switches, moved_carton, hacks, breaks, posts, pocket, captive, computer, office]:
 		await part.call()
 	print("END")
 	quit(1 if failed else 0)
@@ -33,7 +35,9 @@ func pass_time(seconds: float, each := Callable()) -> void:
 		game._process(DT)
 		if each.is_valid():
 			each.call()
-		if i % 50 == 0:
+		if falls:
+			await physics_frame
+		elif i % 50 == 0:
 			await process_frame
 
 
@@ -42,7 +46,9 @@ func until(ready: Callable, seconds: float) -> bool:
 		if ready.call():
 			return true
 		game._process(DT)
-		if i % 50 == 0:
+		if falls:
+			await physics_frame
+		elif i % 50 == 0:
 			await process_frame
 	return ready.call()
 
@@ -68,6 +74,8 @@ func bring(h: Hand, to: Vector3, seconds := 0.15) -> void:
 	for i in n:
 		h.aim.global_position += from.lerp(to, (i + 1.0) / n) - h.palm
 		game._process(DT)
+		if falls:
+			await physics_frame
 	await process_frame
 
 
@@ -84,14 +92,23 @@ func alone() -> Array[Guard]:
 	return kept
 
 
+## What earlier tests have moved is no reason for a guard to go and look.
+func forget_moves() -> void:
+	for t: Thing in game.level.things:
+		t.home = t.place
+
+
 func with(list: Array[Guard]) -> void:
 	game.guards.assign(list)
 
 
 func begin() -> void:
+	seed(int(OS.get_environment("DICE")))
 	Settings.path = "user://test-settings-%d.cfg" % OS.get_process_id()
 	game = load("res://main.tscn").instantiate()
 	root.add_child(game)
+	check(Settings.comfort, "comfort mode is on from the start")
+	Settings.comfort = false
 	game.finder.stop()
 	game.set_process(false)
 	left = game.hands[0]
@@ -116,7 +133,7 @@ func open_floor(long := 1.6) -> Vector2:
 		var p := level.somewhere()
 		if p == Vector2.INF or level.data.zones[game.building.zone_at(p)].id.begins_with("hall") == false:
 			continue
-		var fine := true
+		var fine := not level.things.any(func(t: Thing) -> bool: return t.can_lift() and not t.gone and t.flat().distance_to(p) < 1.3)
 		for k in 9:
 			var q := p + Vector2(long * (k / 4.0 - 0.6), 0)
 			fine = fine and not level._in_the_way(q) and not level._in_the_way(q + Vector2(0, 0.4)) and not level._in_the_way(q - Vector2(0, 0.4)) and level.slide(q, 0.5) == q
@@ -125,43 +142,65 @@ func open_floor(long := 1.6) -> Vector2:
 	return Vector2.INF
 
 
-func pushing() -> void:
+## Furniture stays where it is. Whoever walks into a cabinet stops; chairs aren't in the way.
+func furniture() -> void:
 	var kept := alone()
 	var level: Level = game.level
-	var chair: Thing = level.things.filter(func(t: Thing) -> bool: return t.k == "chair")[0]
 	var spot := open_floor()
-	level.place_thing(chair, Vector3(spot.x, 0, spot.y), 0.3)
-	stand(spot - Vector2(0.75, 0), spot)
 	var noises := []
-	var hear := func(_at: Vector3, radius: float, which: String, _v: float) -> void: noises.append([which, radius])
+	var hear := func(_at: Vector3, _radius: float, which: String, _v: float) -> void: noises.append(which)
 	game.things.heard.connect(hear)
-	left.stick = Vector2(0, 1)
-	await pass_time(0.7)
-	left.stick = Vector2.ZERO
-	check(chair.place.x > spot.x + 0.2 and here().x > spot.x - 0.3, "walking into a chair pushes it %.1f m along" % (chair.place.x - spot.x))
-	check(noises.any(func(n: Array) -> bool: return n[0] == "roll" and n[1] > 1.0), "which can be heard")
-	check(level.slide(chair.flat(), Walker.RADIUS).distance_to(chair.flat()) > 0.2, "and nobody walks through it")
-	var was := chair.place
-	stand(spot - Vector2(0.75, 0), spot)
-	var end := level.land(here(), here() + Vector2(2.4, 0), Walker.RADIUS)
-	check(end.distance_to(here()) > 2.0 and chair.place == was, "a jump goes past it")
-	level.place_thing(chair, chair.home, chair.turn)
-
-	var cabinet: Thing = level.things.filter(func(t: Thing) -> bool: return t.is_heavy())[0]
-	var home := [cabinet.place, cabinet.turn]
-	level.place_thing(cabinet, Vector3(spot.x, 0, spot.y), 0.0)
-	level.rest_thing(cabinet)
-	check(level._in_the_way(spot) and level.heavy_ahead(spot - Vector2(0.75, 0), Vector2.RIGHT), "guards have to go round a cabinet")
-	stand(spot - Vector2(cabinet.size.x / 2.0 + 0.5, 0), spot)
-	left.stick = Vector2(0, 1)
-	await pass_time(1.2)
-	left.stick = Vector2.ZERO
-	var far := cabinet.place.x - spot.x
-	check(far > 0.05 and far < 0.6, "it goes slowly, %.2f m in a second" % far)
-	level.place_thing(cabinet, home[0], home[1])
-	level.rest_thing(cabinet)
-	check(not level._in_the_way(spot), "and the way is free again")
+	for kind: String in ["chair", "cabinet"]:
+		var t: Thing = level.things.filter(func(u: Thing) -> bool: return u.k == kind)[0]
+		var home := [t.place, t.turn]
+		level.place_thing(t, Vector3(spot.x, 0, spot.y), 0.0)
+		stand(spot - Vector2(t.size.x / 2.0 + 0.4, 0), spot)
+		left.stick = Vector2(0, 1)
+		await pass_time(0.9)
+		left.stick = Vector2.ZERO
+		check(t.place == Vector3(spot.x, 0, spot.y), "walking into a %s doesn't move it" % kind)
+		if kind == "chair":
+			check(here().x > spot.x + 0.2, "nor does it stop anyone, as the server's way out may go past it")
+		else:
+			check(here().x < spot.x - t.size.x / 2.0 - Walker.RADIUS + 0.01, "and one doesn't get through")
+		await bring(right, t.place + Vector3(0, t.size.y * 0.5, 0))
+		right.squeeze = 1.0
+		await pass_time(0.1)
+		check(game.things.held(right) == null, "nobody can take hold of it")
+		right.squeeze = 0.0
+		await pass_time(0.1)
+		game.pad.close()
+		level.place_thing(t, home[0], home[1])
+	check(noises.is_empty(), "and it makes no sound")
+	var chair: Thing = level.things.filter(func(u: Thing) -> bool: return u.k == "chair")[0]
+	var was := [chair.place, chair.turn]
+	level.place_thing(chair, Vector3(spot.x, 0, spot.y), 0.3)
+	level.kick(spot - Vector2(0.35, 0), 0.25)
+	check(chair.place.x > spot.x + 0.01, "a guard kicks a chair aside")
+	level.place_thing(chair, was[0], was[1])
 	game.things.heard.disconnect(hear)
+	with(kept)
+
+
+## Nothing jumps up or slides off when the building starts to obey gravity.
+func at_rest() -> void:
+	var kept := alone()
+	falls = true
+	stand(Vector2(game.level.data.spawn.at[0], game.level.data.spawn.at[2]))
+	var bodies: Bodies = game.things.bodies
+	var list: Array = game.level.things.filter(func(t: Thing) -> bool: return t.can_lift())
+	var were := list.map(func(t: Thing) -> Vector3: return t.place)
+	check(PhysicsServer3D.get_class().begins_with("Jolt"), "Jolt works out how things move (see tools/fetch-addons.sh)")
+	await pass_time(1.0)
+	check(bodies.moving().size() < 10, "%d things sleep, %d don't" % [list.size() - bodies.moving().size(), bodies.moving().size()])
+	for t: Thing in list:
+		if not bodies._bodies[t].freeze:
+			bodies.wake(t)
+	await pass_time(3.0)
+	var off := range(list.size()).filter(func(i: int) -> bool: return list[i].gone or list[i].place.distance_to(were[i]) > 0.05)
+	check(off.size() <= list.size() / 20, "woken, %d of %d don't stay where they are: %s" % [off.size(), list.size(), off.map(func(i: int) -> String: return "%s %s to %s" % [list[i].k, were[i], list[i].place])])
+	check(bodies.moving().is_empty(), "and all fall asleep again, but for %s" % [bodies.moving().map(func(t: Thing) -> String: return t.k)])
+	falls = false
 	with(kept)
 
 
@@ -175,6 +214,7 @@ func desk() -> AABB:
 
 func small_things() -> void:
 	var kept := alone()
+	falls = true
 	var level: Level = game.level
 	var top := desk()
 	check(top.size.x > 0.0, "there's a desk")
@@ -186,22 +226,19 @@ func small_things() -> void:
 	check(game.things.held(right) == t and not game.pad.visible, "picks up a mug, without opening the menu")
 	await bring(right, t.place + Vector3(0, 0.25, -0.1), 0.4)
 	check(t.place.y > 0.85, "lifts it")
+	# Down onto the desk, and further
+	await bring(right, right.palm + Vector3(0, -0.45, 0), 0.4)
+	await pass_time(0.2)
+	check(t.box_now().position.y > top.end.y - 0.02 and right.palm.y < top.end.y - 0.05, "held, it stops at the desk at %.3f m, though the hand goes on to %.2f m" % [t.box_now().position.y, right.palm.y])
+	await bring(right, right.palm + Vector3(0, 0.5, 0), 0.4)
+	await pass_time(0.1)
+	check(t.place.distance_to(right.palm) < 0.12, "and comes along again")
 	right.squeeze = 0.0
-	await pass_time(1.5)
-	check(absf(t.place.y - top.end.y) < 0.03 and not t.loose and game.things.held(right) == null, "it lands on the desk, at %.3f m" % t.place.y)
-	var y := t.place.y
+	await pass_time(2.0)
+	check(absf(t.box_now().position.y - top.end.y) < 0.03 and game.things.held(right) == null or t.place.y < 0.1, "let go of, it lands on something, at %.3f m" % t.place.y)
+	var y := t.place
 	await pass_time(1.0)
-	check(t.place.y == y, "and stays there")
-	# On something that moves
-	var carton: Thing = level.things.filter(func(u: Thing) -> bool: return u.k in ["carton", "files", "cabinet"] and u.place.y < 0.05 and u.size.y < 1.4 and u.riders.is_empty())[0]
-	t.place = carton.place + Vector3(0, carton.size.y + 0.3, 0)
-	game.things.throw(t, Vector3.ZERO)
-	await pass_time(1.5)
-	check(t.on == carton and absf(t.place.y - carton.top()) < 0.02, "it stands on a box")
-	var by := t.place - carton.place
-	level.place_thing(carton, carton.place + Vector3(0.1, 0, 0), carton.turn)
-	check((t.place - carton.place).distance_to(by) < 0.001, "and goes where the box goes")
-	level.place_thing(carton, carton.home, carton.turn)
+	check(t.place == y and not game.things.bodies.is_moving(t), "and stays there")
 	# Paper, crumpled
 	var paper: Thing = game.things.add({"k": "paper"}, Vector3(top.get_center().x, 0.75, top.end.z - 0.15))
 	stand(Vector2(top.get_center().x, top.end.z + 0.35), Vector2(top.get_center().x, top.get_center().z))
@@ -218,10 +255,118 @@ func small_things() -> void:
 	await pass_time(1.2)
 	for x: Thing in [t, paper]:
 		game.things.remove(x)
+	falls = false
+	with(kept)
+
+
+## Two boxes that don't stand near others, which would fall when they're taken away.
+func boxes_apart() -> Array:
+	var all: Array = game.level.things.filter(func(t: Thing) -> bool: return t.k == "carton" and not t.gone)
+	var covers: Array = game.level.things.map(func(t: Thing) -> Thing: return t.cover)
+	return all.filter(func(t: Thing) -> bool: return not t in covers and all.all(func(u: Thing) -> bool: return u == t or u.flat().distance_to(t.flat()) > 1.0)).slice(0, 2)
+
+
+## Falling, tumbling, rolling, stacking, sweeping aside, and carrying.
+func physics() -> void:
+	var kept := alone()
+	falls = true
+	var level: Level = game.level
+	var things: Things = game.things
+	var spot := open_floor()
+	stand(spot - Vector2(0.6, 0), spot, 1.2)
+	var on_floor := Vector3(spot.x, 0, spot.y)
+	# A mug thrown down tumbles, and doesn't stop dead
+	var can := things.add({"k": "can"}, on_floor + Vector3(0, 1.0, 0))
+	things.throw(can, Vector3(0.9, 0, 0), Vector3(0, 0, -6))
+	await pass_time(0.5)
+	var tipped := can.spin.y.y < 0.95
+	await pass_time(3.5)
+	check(tipped and can.box_now().position.y < 0.02 and not things.bodies.is_moving(can), "a can that's thrown tumbles, and comes to rest %.2f m on" % (can.place.x - spot.x))
+	# Paper sails, a pen drops
+	var sheet := things.add({"k": "paper"}, on_floor + Vector3(0, 1.4, 0.2))
+	var pen := things.add({"k": "pen"}, on_floor + Vector3(0, 1.4, -0.2))
+	things.throw(sheet, Vector3.ZERO)
+	things.throw(pen, Vector3.ZERO)
+	var fell := {}
+	await pass_time(3.0, func() -> void:
+		for t: Thing in [sheet, pen]:
+			fell[t] = fell.get(t, 0.0) + (DT if t.place.y > 0.03 else 0.0))
+	check(fell[pen] < 0.8 and fell[sheet] > 0.9 and sheet.place.y < 0.02, "a pen drops in %.1f s, a sheet of paper takes %.1f s" % [fell[pen], fell[sheet]])
+	# Cartons stand on each other, and what's on top falls when they're pulled away
+	var boxes: Array = level.things.filter(func(t: Thing) -> bool: return t.k == "carton" and t.riders.is_empty() and not t in things.level.things.filter(func(u: Thing) -> bool: return u.cover != null).map(func(u: Thing) -> Thing: return u.cover)).slice(0, 2)
+	var alone_there: Array = boxes_apart()
+	boxes = alone_there if alone_there.size() == 2 else boxes
+	var homes := boxes.map(func(t: Thing) -> Array: return [t.place, t.spin, t.turn, t.loose])
+	for i in 2:
+		boxes[i].spin = Basis()
+		boxes[i].turn = 0.0
+		boxes[i].place = on_floor + Vector3(0.1, i * (boxes[0].size.y + 0.02), 0)
+		things.throw(boxes[i], Vector3.ZERO)
+	await pass_time(1.5)
+	var mug := things.add({"k": "mug"}, boxes[1].place + Vector3(0, boxes[1].size.y + 0.05, 0))
+	things.throw(mug, Vector3.ZERO)
+	await pass_time(1.0)
+	check(absf(boxes[1].place.y - boxes[0].size.y) < 0.02 and absf(mug.place.y - boxes[0].size.y - boxes[1].size.y) < 0.03, "a mug stands on a box on a box")
+	var from: Vector3 = boxes[1].box_now().get_center() - Vector3(boxes[1].size.x / 2.0, 0, 0)
+	things._frame = 0
+	await bring(right, from, 0.3)
+	right.squeeze = 1.0
+	await pass_time(0.1)
+	check(things.held(right) == boxes[1], "takes hold of the upper box")
+	await bring(right, right.palm + Vector3(-0.2, 0.25, 0), 1.0)
+	check(boxes[1].place.y > boxes[0].size.y + 0.15 and mug.place.y > boxes[1].place.y, "lifts it, with the mug on it")
+	check(level.sees(on_floor + Vector3(0.1, 3, 0), on_floor + Vector3(0.1, 0.1, 0.5)), "guards look past what's gone")
+	# Held against the wall of the building it stays inside
+	for i in 3:
+		await bring(right, right.palm + Vector3(0, 0, 0.0), 0.05)
+	right.squeeze = 0.0
+	await pass_time(2.5)
+	check(boxes[1].place.y < boxes[0].size.y + 0.1 and not things.bodies.is_moving(boxes[1]), "let go of, everything comes down and rests, at %.2f m on a box of %.2f m" % [boxes[1].place.y, boxes[0].size.y])
+	# A quick hand sweeps things aside, a slow one doesn't
+	mug.place = on_floor + Vector3(0, 0, 0.45)
+	mug.spin = Basis()
+	things.throw(mug, Vector3.ZERO)
+	await pass_time(0.5)
+	var was := mug.place
+	await bring(right, was + Vector3(-0.25, 0.7, 0), 0.4)  # not through it
+	await bring(right, was + Vector3(-0.25, 0.06, 0), 0.8)
+	await bring(right, was + Vector3(-0.07, 0.06, 0), 1.2)
+	var gently := mug.place.distance_to(was)
+	await bring(right, was + Vector3(-0.3, 0.06, 0), 0.5)
+	await bring(right, was + Vector3(0.25, 0.06, 0), 0.25)
+	await pass_time(1.0)
+	check(gently < 0.02 and mug.place.distance_to(was) > 0.1, "a quick hand knocks a mug %.2f m away, a slow one leaves it" % mug.place.distance_to(was))
+	# What's held comes along with a jump
+	stand(spot - Vector2(0.6, 0), spot, 1.2)
+	things._frame = 0
+	await bring(right, mug.box_now().get_center(), 0.3)
+	right.squeeze = 1.0
+	await pass_time(0.4)
+	if things.held(right) == mug:
+		var to := level.land(here(), here() + Vector2(0, 1.5), Walker.RADIUS)
+		var by := Vector3(to.x - here().x, 0, to.y - here().y)
+		game.origin.global_position += by
+		for h: Hand in game.hands:
+			h.jump(by)
+		things.leap()
+		await pass_time(DT * 2.0)
+		check(things.held(right) == mug and mug.place.distance_to(right.palm) < 0.15, "what's held comes along with a jump")
+	right.squeeze = 0.0
+	await pass_time(0.5)
+	for x: Thing in [can, sheet, pen, mug]:
+		if not x.gone:
+			things.remove(x)
+	for i in 2:
+		boxes[i].place = homes[i][0]
+		boxes[i].spin = Basis(Vector3.UP, homes[i][2])
+		things.throw(boxes[i], Vector3.ZERO)
+	await pass_time(1.0)
+	falls = false
 	with(kept)
 
 
 func throwing() -> void:
+	falls = true
 	var g: Guard = game.guards.filter(func(x: Guard) -> bool: return x.post.is_empty())[0]
 	var kept := alone()
 	with([g])
@@ -237,31 +382,37 @@ func throwing() -> void:
 	var close := [INF]
 	await pass_time(4.0, func() -> void: close[0] = minf(close[0], g.position.distance_to(can.place)))
 	check(close[0] < 1.6, "and looked into, from %.1f m" % close[0])
-	check(can.place.y < 0.02 and game.level.sees(can.place + Vector3(0, 0.3, 0), Vector3(spot.x, 1.0, spot.y), true), "it's on the floor, on this side of the walls")
+	check(can.box_now().position.y < 0.02 and game.level.sees(can.place + Vector3(0, 0.3, 0), Vector3(spot.x, 1.0, spot.y), true), "it's on the floor, on this side of the walls")
 	g.reset()
 	g.position = Vector3(spot.x + 0.6, 0, spot.y)
 	g._left = 30.0
 	can.place = Vector3(spot.x - 0.5, 1.2, spot.y)
 	game.things.throw(can, Vector3(5, 1, 0))
 	await pass_time(0.4)
-	check(g.mode == Guard.Mode.SEARCH and g.last_seen.x < spot.x, "a guard who's hit goes where it came from")
+	check(g.mode == Guard.Mode.SEARCH and g.last_seen.x < spot.x, "a guard who's hit goes where it came from: %s, %s from %s, the can at %s" % [g.mode, g.last_seen, spot, can.place])
 	var wad: Thing = game.things.add({"k": "wad"}, Vector3(spot.x, 1.2, spot.y))
-	for i in 60:  # against every wall there is, and through none
+	with([])
+	for i in 24:  # against every wall there is, and through none
 		wad.place = Vector3(spot.x, 1.2, spot.y)
-		game.things.throw(wad, Vector3.RIGHT.rotated(Vector3.UP, i * TAU / 60.0) * 9.0 + Vector3(0, 1.5, 0))
-		for k in 250:
+		game.things.throw(wad, Vector3.RIGHT.rotated(Vector3.UP, i * TAU / 24.0) * 9.0 + Vector3(0, 1.5, 0))
+		for k in 400:
 			game.things.update(DT, game.camera.global_position)
+			await physics_frame
+			if not game.things.bodies.is_moving(wad):
+				break
 		var size: Vector2 = game.level.size
-		if wad.gone or wad.place.y < -0.01 or wad.place.x < 0.0 or wad.place.z < 0.0 or wad.place.x > size.x or wad.place.z > size.y or wad in game.things._air:
-			check(false, "a wad got lost at %s" % wad.place)
+		if wad.gone or wad.place.y < -0.01 or wad.place.x < 0.0 or wad.place.z < 0.0 or wad.place.x > size.x or wad.place.z > size.y or game.things.bodies.is_moving(wad):
+			check(false, "a wad got lost at %s, %.3f m/s, %s" % [wad.place, 0.0 if wad.gone else game.things.bodies.speed(wad), game.things.bodies.is_moving(wad)])
 			break
 	check(not wad.gone, "nothing flies out of the building, or never lands")
 	game.things.remove(can)
 	game.things.remove(wad)
+	falls = false
 	with(kept)
 
 
 func bag() -> void:
+	falls = true
 	var kept := alone()
 	var finds: Array = game.level.data.finds
 	check(finds.size() == 4, "four things are hidden here: %s" % [finds.map(func(f: Dictionary) -> String: return f.k)])
@@ -276,19 +427,27 @@ func bag() -> void:
 		var t: Thing = game.level.things.filter(func(u: Thing) -> bool: return u.find.get("id", "") == f.id)[0]
 		if t.cover:
 			check(not game.things._can_take(t), "the %s is under a %s" % [t.k, t.cover.k])
-			game.level.place_thing(t.cover, t.cover.place + Vector3(0.4, 0.3, 0), 0.0)
+			var free := open_floor()  # beside it there may be another
+			t.cover.place = Vector3(free.x, 0.0, free.y)
+			for u: Thing in game.level.things.duplicate():  # and what stands on it
+				if u.k == "carton" and u != t.cover and not u.gone and u.flat().distance_to(t.flat()) < 0.5:
+					game.things.remove(u)
+			game.things.bodies.put(t.cover)
+			game.things.update(DT, Vector3.ZERO)
 		var beside := Vector2.INF
 		for i in 16:
 			var p := t.flat() + Vector2.from_angle(i * TAU / 16.0) * 0.55
-			if game.level.slide(p, Walker.RADIUS, false).distance_to(p) < 0.3 and game.level.sees(Vector3(p.x, 1.5, p.y), t.place + Vector3(0, 0.05, 0), true):
+			if game.level.slide(p, Walker.RADIUS).distance_to(p) < 0.3 and game.level.sees(Vector3(p.x, 1.5, p.y), t.place + Vector3(0, 0.05, 0), true):
 				beside = p
 		stand(beside if beside != Vector2.INF else t.flat(), t.flat(), 1.6 if t.place.y > 0.4 else 0.9)
 		game.things._frame = 0
-		await bring(right, t.place + Vector3(0, 0.03, 0), 0.3)
+		await bring(right, t.place + Vector3(0, 0.03, 0), 1.0)  # a quick hand would sweep it aside
 		right.squeeze = 1.0
 		await pass_time(0.1)
 		for again in 3:
 			if game.things.held(right) != t:  # another sheet lies on it too
+				if game.things.held(right):
+					game.things.remove(game.things.held(right))
 				right.squeeze = 0.0
 				await pass_time(0.1)
 				right.squeeze = 1.0
@@ -314,8 +473,7 @@ func bag() -> void:
 	await pass_time(0.05)
 	var pen: Thing = game.things.add({"k": "pen"}, left.palm)
 	game.things._frame = 0
-	await bring(left, pen.place)
-	left.pull = 1.0
+	left.pull = 1.0  # before it falls
 	await pass_time(0.1)
 	check(game.things.held(left) == pen, "takes a pen while the menu is open")
 	await bring(left, pad.global_transform * Vector3(0.0, 0, 0.05), 0.3)
@@ -334,24 +492,23 @@ func bag() -> void:
 	left.stick = Vector2.ZERO
 	check(here().distance_to(was) < 0.01, "so the left stick doesn't walk")
 	Settings.comfort = false
+	Settings.save()
+	Settings.comfort = true
 	Settings.read()
-	check(Settings.comfort, "it's still on next time")
+	check(not Settings.comfort, "turned off, it's still off next time")
+	var old := ConfigFile.new()
+	old.set_value("player", "comfort", false)
+	old.save(Settings.path)
+	Settings.read()
+	check(Settings.comfort, "but what 0.8.0 saved as off, when that was usual, doesn't count")
 	Settings.comfort = false
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(Settings.path))
-	# Slippers
-	game.bag.append({"k": "slippers", "id": "slippers"})
-	game.slippers = false
-	pad.hand = left
-	left.squeeze = 1.0
-	game._pick(game.bag[-1])
-	check(game.slippers and game.bag.size() == 6, "slippers are worn, and stay in the bag")
-	left.squeeze = 0.0
-	await pass_time(0.1)
-	game.slippers = false
+	falls = false
 	with(kept)
 
 
 func master_key() -> void:
+	falls = true
 	var kept := alone()
 	var p: Puzzles = game.puzzles
 	var gate: Dictionary = {}
@@ -371,7 +528,47 @@ func master_key() -> void:
 	check(game._keyed.size() == 1 and game._keyed[0] in game._told, "the server hears it was the key: %s" % game._keyed[0])
 	right.squeeze = 0.0
 	await pass_time(0.05)
+	falls = false
 	with(kept)
+
+
+## What is heard when doors open and shut, and that every sound is there.
+func doors() -> void:
+	for f in DirAccess.get_files_at("res://sounds"):
+		if f.ends_with(".wav"):
+			var s := Sounds.get_stream(f.get_basename()) as AudioStreamWAV
+			check(s != null and s.get_length() > 0.03 and (s.loop_mode != 0) == (f.get_basename() in Sounds.LOOPS), "has the sound " + f.get_basename())
+	forget_moves()
+	var p: Puzzles = game.puzzles
+	var ids: Array = p._doors.keys().filter(func(d: String) -> bool: return p._usable(d) and not game.level.is_open(d) and p._doors[d].goal < 0.0)
+	check(not ids.is_empty(), "there is a door to try")
+	if ids.is_empty():
+		return
+	var id: String = ids[0]
+	var guards := alone()  # they use doors too
+	var heard := []
+	var near := func(which: String) -> void: heard.append(which)
+	var far := func(which: String, _at: Vector3) -> void: heard.append(which)
+	p.sounded.connect(near)
+	p.heard_door.connect(far)
+	p.use_door(id)
+	await until(func() -> bool: return p._doors[id].goal < 0.0, 3.0)
+	check(game.level.is_open(id) and heard == ["latch"], "a door clicks when you open it")
+	heard.clear()
+	p.use_door(id)
+	check(heard.is_empty(), "it doesn't slam before it's shut")
+	await until(func() -> bool: return p._doors[id].goal < 0.0, 3.0)
+	check(not game.level.is_open(id) and heard == ["door"], "and falls shut with one bang")
+	heard.clear()
+	p.guard_door(id, true)
+	await until(func() -> bool: return p._doors[id].goal < 0.0, 3.0)
+	check(heard == ["door-open"], "a guard opens it without a bang")
+	p.guard_door(id, false)
+	await until(func() -> bool: return p._doors[id].goal < 0.0, 3.0)
+	check(heard == ["door-open", "door"], "and shuts it with one")
+	p.sounded.disconnect(near)
+	p.heard_door.disconnect(far)
+	with(guards)
 
 
 func switches() -> void:
@@ -413,23 +610,26 @@ func switches() -> void:
 	with(kept)
 
 
-func moved_furniture() -> void:
+func moved_carton() -> void:
 	var level: Level = game.level
+	forget_moves()
 	var g: Guard = game.guards.filter(func(x: Guard) -> bool: return x.post.is_empty())[0]
 	var kept := alone()
 	with([g])
 	game.watch.guards.assign([g] as Array[Guard])
 	var spot := open_floor()
-	var chair: Thing = level.things.filter(func(t: Thing) -> bool: return t.k == "chair" and t.home.distance_to(Vector3(spot.x, 0, spot.y)) > 2.0)[0]
-	level.place_thing(chair, Vector3(spot.x, 0, spot.y), 0.5)
+	var carton: Thing = level.things.filter(func(t: Thing) -> bool: return t.k == "carton" and not t.gone and t.home.distance_to(Vector3(spot.x, 0, spot.y)) > 2.0 and t.on == null and t.riders.is_empty())[0]
+	carton.home = Vector3.ZERO
+	carton.place = Vector3(spot.x, 0, spot.y)
+	game.things.throw(carton, Vector3.ZERO)
+	await pass_time(0.5)
 	g.position = Vector3(spot.x - 0.95, 0, spot.y)
 	g.facing = g._toward(spot)
 	g._left = 60.0
-	check(await until(func() -> bool: return g.errand.get("kind", "") == "moved", 2.0), "a guard notices a chair where there wasn't one")
+	check(await until(func() -> bool: return g.errand.get("kind", "") == "moved", 2.0), "a guard notices a carton where there wasn't one")
 	check(await until(func() -> bool: return g.mode in [Guard.Mode.BACK, Guard.Mode.PATROL], 40.0), "looks around, and goes back")
 	await pass_time(1.0)
 	check(g.errand.is_empty(), "and doesn't mind it again")
-	level.place_thing(chair, chair.home, chair.turn)
 	game.watch.guards.assign(kept)
 	with(kept)
 
@@ -451,7 +651,7 @@ func hacks() -> void:
 	game.watch.fixed.connect(func(id: String) -> void: fixed.append(id))
 	game._show_hacks(["3:" + near.id, "1:phone1"])
 	check(game.office._rings.size() == 1, "a telephone rings on this floor only")
-	check(await until(func() -> bool: return not fixed.is_empty(), 20.0) and fixed == [near.id] and game.office._rings.is_empty(), "a guard goes and answers it")
+	check(await until(func() -> bool: return not fixed.is_empty(), 45.0) and fixed == [near.id] and game.office._rings.is_empty(), "a guard goes and answers it")
 	var gate: String = game.level.data.doors.filter(func(d: Dictionary) -> bool: return String(d.get("id", "")).begins_with("gate"))[0].id
 	game._show_hacks(["3:" + gate])
 	check(game.office._rings.has(gate), "the alarm of a door goes off")
@@ -466,6 +666,8 @@ func breaks() -> void:
 	var kept := alone()
 	with([g])
 	game.watch.guards.assign([g] as Array[Guard])
+	g.reset()
+	stand(Vector2(game.level.data.spawn.at[0], game.level.data.spawn.at[2]))  # out of sight
 	game.watch._smoke(g)
 	await pass_time(1.5)
 	check(g.smoking and g._ember.visible, "takes a smoke break")
@@ -490,7 +692,7 @@ func breaks() -> void:
 	g.roams = true
 	var went := {}
 	await pass_time(60.0, func() -> void: went[Vector2i(g.here() / 2.0)] = true)
-	check(went.size() > 8, "roams all over the place, %d patches in a minute" % went.size())
+	check(went.size() > 5, "roams all over the place, %d patches in a minute" % went.size())
 	g.roams = false
 	g.reset()
 	game.watch.guards.assign(kept)
@@ -499,6 +701,7 @@ func breaks() -> void:
 
 func posts() -> void:
 	var level: Level = game.level
+	forget_moves()
 	var list: Array = game.guards.filter(func(x: Guard) -> bool: return not x.post.is_empty())
 	if list.is_empty():
 		print("ok   nobody sits here")

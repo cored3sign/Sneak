@@ -4,28 +4,20 @@ extends RefCounted
 ## things.gd for what is done with it, and thing() in server/building/mesh.js for where
 ## it comes from. Its place is the middle of its underside.
 
-enum Weight { SMALL, LIGHT, HEAVY }
-
-const WEIGHTS := {
-	"chair": Weight.LIGHT, "carton": Weight.LIGHT, "bin": Weight.LIGHT, "plant": Weight.LIGHT,
-	"files": Weight.HEAVY, "cabinet": Weight.HEAVY, "cooler": Weight.HEAVY,
-}
+const FURNITURE := ["chair", "bin", "plant", "files", "cabinet", "cooler"]  # stays where it is, but guards kick chairs
 const SEAT := 0.47  # what's put on a chair lies this high, not on its back
 
 var k := ""
 var n := -1  # its place in the building's mesh, or -1 if it has a node of its own
 var size := Vector3.ONE * 0.1
-var weight := Weight.SMALL
 var place := Vector3.ZERO
 var turn := 0.0
-var spin := Basis()  # while it tumbles or is held, instead of `turn`
-var loose := false  # uses `spin`
+var spin := Basis()  # which way it lies, instead of `turn`, once it has been
+var loose := false  # moved
 var home := Vector3.ZERO
 var on: Thing  # stands on this one, and goes where it goes
 var riders: Array[Thing] = []
 var held_by: Hand
-var kicked := false  # by a guard
-var soft := false  # the player is still in it, and may step out
 var node: Node3D
 var gone := false  # not in the building now
 var find := {}  # what the mission says about it, if it was hidden
@@ -40,16 +32,21 @@ func setup(kind: String, box: Vector3, at: Vector3, turned := 0.0) -> Thing:
 	place = at
 	home = at
 	turn = turned
-	weight = WEIGHTS.get(kind, Weight.SMALL)
 	return self
 
 
-func is_big() -> bool: return weight != Weight.SMALL
-func is_heavy() -> bool: return weight == Weight.HEAVY
-func top() -> float: return place.y + size.y
+func is_big() -> bool: return k == "carton" or k in FURNITURE
+func can_lift() -> bool: return not k in FURNITURE
+func top() -> float: return box_now().end.y if loose else place.y + size.y
 
 
-## Stands in the way of people, and of looks.
+## Stands in the way of people. Chairs don't: the server's proof of the way out doesn't
+## know about them. Nor do cartons that aren't where they were.
+func stops() -> bool:
+	return is_big() and k != "chair" and not gone and not loose
+
+
+## Stands in the way of looks.
 func blocks() -> bool:
 	return is_big() and held_by == null and not gone
 
@@ -59,8 +56,16 @@ func half() -> Vector2: return Vector2(size.x, size.z) / 2.0
 func pose() -> Transform3D: return Transform3D(spin if loose else Basis(Vector3.UP, turn), place)
 
 
-## The rectangle around it, whichever way it's turned.
+## The upright box around it, whichever way it lies.
+func box_now() -> AABB:
+	return pose() * AABB(Vector3(-size.x / 2.0, 0, -size.z / 2.0), size)
+
+
+## The rectangle around it on the floor.
 func bounds() -> Rect2:
+	if loose:
+		var b := box_now()
+		return Rect2(b.position.x, b.position.z, b.size.x, b.size.z)
 	var h := half()
 	var c := absf(cos(turn))
 	var s := absf(sin(turn))
@@ -70,6 +75,8 @@ func bounds() -> Rect2:
 
 ## Pushes a round body out of it.
 func push(p: Vector2, radius: float) -> Vector2:
+	if loose:
+		return Level._push(p, bounds(), radius)
 	var q := (p - flat()).rotated(turn)
 	var to := Level._push(q, Rect2(-half(), half() * 2.0), radius)
 	return p if to == q else to.rotated(-turn) + flat()
@@ -77,12 +84,14 @@ func push(p: Vector2, radius: float) -> Vector2:
 
 ## Its nearest point to another.
 func near(p: Vector2) -> Vector2:
+	if loose:
+		return p.clamp(bounds().position, bounds().end)
 	return (p - flat()).rotated(turn).clamp(-half(), half()).rotated(-turn) + flat()
 
 
 ## Where a line from a to b meets it, with the way that side faces: [point, normal], or [].
 func strike(a: Vector3, b: Vector3, high: float) -> Array:
-	var inv := Basis(Vector3.UP, -turn)
+	var inv := pose().basis.inverse()
 	var box := AABB(Vector3(-size.x / 2.0, 0, -size.z / 2.0), Vector3(size.x, high, size.z))
 	var from := inv * (a - place)
 	if box.has_point(from):
@@ -92,7 +101,7 @@ func strike(a: Vector3, b: Vector3, high: float) -> Array:
 
 
 func crosses(a: Vector3, b: Vector3) -> bool:
-	var inv := Basis(Vector3.UP, -turn)
+	var inv := pose().basis.inverse()
 	return AABB(Vector3(-size.x / 2.0, 0, -size.z / 2.0), size).intersects_segment(inv * (a - place), inv * (b - place)) != null
 
 

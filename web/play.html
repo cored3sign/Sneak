@@ -9,6 +9,14 @@
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body class="play">
+  <div id="turn" role="alert">
+    <svg viewBox="0 0 200 200" aria-hidden="true">
+      <path d="M36 74A70 70 0 0 1 126 35M112 22L127 35L115 51M164 126A70 70 0 0 1 74 165M88 178L73 165L85 149"/>
+      <g><rect x="70" y="46" width="60" height="108" rx="9"/><path d="M93 142H107"/></g>
+    </svg>
+    <p>Rotate your screen into landscape position</p>
+    <button id="turn-it" type="button" hidden>Turn it for me</button>
+  </div>
   <form id="name-form" class="card" hidden>
     <h1>Help them get out</h1>
     <p>Someone in this room is locked in an office full of guards, in VR. You have the blueprints.</p>
@@ -45,7 +53,6 @@
       <section id="building" class="sheet" role="tabpanel" aria-label="Building">
         <div id="plan" style="height:100%"></div>
         <button id="whole" type="button" hidden>Whole floor</button>
-        <p class="key"><span id="rounds"></span> Bars across doors are locks. Red crosses are stairs nobody can use. Numbered squares are signs, a bolt is a fuse panel, a bell is the exit alarm, a handset is a telephone. Pinch to zoom.</p>
       </section>
       <section id="locks" class="sheet" role="tabpanel" aria-label="Locks" hidden>
         <h2>What opens what</h2>
@@ -84,7 +91,8 @@
         <div class="row"><button id="note-undo" type="button">Undo</button><button id="note-clear" type="button">Clear drawing</button></div>
       </section>
     </div>
-    <nav class="tabs" role="tablist" aria-label="Papers">
+    <p id="key"><span id="rounds"></span> Bars across doors are locks. Red crosses are stairs nobody can use. Numbered squares are signs, a bolt is a fuse panel, a bell is the exit alarm, a handset is a telephone. Pinch to zoom.</p>
+    <nav class="tabs" role="tablist" aria-label="Papers" aria-orientation="vertical">
       <button role="tab" data-sheet="building" aria-selected="true">Plan</button>
       <button role="tab" data-sheet="locks" aria-selected="false">Locks</button>
       <button role="tab" data-sheet="fuses" aria-selected="false">Fuses</button>

@@ -31,10 +31,10 @@ export function dealBuilding({ floors }, options = USUAL, int = secureInt) {
   // Guards who wander about have no rounds to draw.
   if (!options.patrols || options.roam) for (const { papers } of dealt) papers.plan.guards = [];
   // One thing on each floor helps. Every trophy is a different one.
-  const cups = shuffle([0, 1, 2, 3], int), helps = shuffle(["key", "slippers"], int);
+  const cups = shuffle([0, 1, 2, 3], int);
   dealt.forEach(({ headset }, i) => headset.finds?.forEach((f) => {
     if (f.k === "trophy") f.look = cups[i % cups.length];
-    if (f.k === "help") f.id = f.k = floors.length === 1 ? "key" : helps[i % 2];
+    if (f.k === "help") f.id = f.k = "key";
   }));
   return {
     extras: dealt.flatMap(({ number: n, headset }) => [...(headset.finds ?? []).flatMap((f) => [`${n}:${f.id}`, `${n}:${f.id}.used`]), `${n}:captive`]),

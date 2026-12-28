@@ -5,6 +5,7 @@ build/
 quest/.godot/
 quest/android/
 quest/addons/godotopenxrvendors/
+quest/addons/godot-jolt/
 *.import
 !quest/textures/*.import
 *.keystore

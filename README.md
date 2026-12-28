@@ -59,6 +59,8 @@ The headset finds it by itself. If the router prevents that, connect USB and run
 2. In the headset, open Sneak and choose the game. If both screens show the same number, tap **Let them in** on the phone.
 3. On the phone, change the **Game options** if you like, and tap **Start the game**.
 
+Hold phones sideways: upright, the page only asks you to turn it. Where the browser allows it, mostly on Android, the page then fills the screen and stays that way.
+
 If the headset doesn't list the game, choose **Type a code instead**. That can happen on a hotspot, where a phone and the headset don't always share an internet address. On an iPhone, leave Wi-Fi on while you share the hotspot, because the headset connects over it. Starting a game downloads up to 5 MB to the headset.
 
 ### Game options
@@ -81,14 +83,14 @@ The usual game is in bold. Your browser remembers what you chose, and you can ch
 
 You start locked in a room on the top floor. Every floor's exit leads to a stairwell down; the next one is on the opposite side, because the stairs are blocked further down. Leave floor 1 and you've won.
 
-Guards see what's on the red shape on the floor, as long as your head shows. Hide behind doors, boxes and cubicle walls. They also hear you: a small meter low in your view shows how loud you are, and turns red when the nearest guard can hear it. Being shot takes you back to where that floor starts, and costs a chance. Each new floor gives new chances.
+Guards see what's on the red shape on the floor, as long as your head shows. Hide behind doors, boxes and cubicle walls. Crouch a little, about 20 cm, and a cubicle wall hides you. Your own steps are silent, but guards hear doors, light switches, and what you drop or throw. Being shot takes you back to where that floor starts, and costs a chance. Each new floor gives new chances.
 
 Guards have lives of their own:
 
 - Some sit or stand watch at the end of a corridor, and some of those nod off. They wake with a start.
 - They take breaks to smoke, to mumble with each other, or to go to the restroom. While you hear whistling in there, they're busy.
 - One on each floor has a copy of a keycard on the back pocket, or on the lap when asleep. You can take it.
-- They go and look when they hear something fall, when a light goes on or off, and when furniture isn't where they left it.
+- They go and look when they hear something fall, when a light goes on or off, and when a box isn't where they left it.
 
 Phones can **hack**: ring an office telephone or set off a door alarm, once every 25 seconds. A guard goes there and puts it right.
 
@@ -102,17 +104,17 @@ The server makes up the rooms, doors, patrols and puzzles of every building, and
 
 | Control | What it does |
 |---|---|
-| Left stick | Walk. Push gently to walk quietly |
 | Right stick forward, then let go | Jump up to 4 metres, but not through walls |
+| Left stick | Walk, once you've turned **Comfort mode** off |
 | Right stick sideways | Turn |
-| Really crouch | Move slowly without a sound, also when you jump. A sign low in your view shows when you're low enough |
+| Really crouch | Go down about 20 cm to be hidden behind cubicle walls and harder to notice. Walking is slower then |
 | Take a door handle (grip) and pull or push | Open or shut a door. Slowly by hand it makes no sound |
 | Lift your index finger off the trigger | Point: flip breakers and press keys with your fingertip |
 | Trigger | Pinch with thumb and index finger: tear out wires, pick up keycards |
 | Grip | Close the other three fingers: take hold of the main switch and pull it down |
 | Point from up to 2 metres and pull the trigger | Use something without touching it, such as a light switch |
-| Grip or trigger on a thing | Pick up small things, and let go to put them down or throw them. Hold a chair, box or cabinet to push it about |
-| Grip in empty air | Open your bag: point at what you want and pull the trigger. **Settings** has **Comfort mode**, which turns the left stick off so that you only jump |
+| Grip or trigger on a thing | Pick up small things and boxes, and let go to put them down or throw them. They fall, roll, stack and bump into things, and a quick empty hand sweeps them aside. Furniture stays where it is |
+| Grip in empty air | Open your bag: point at what you want and pull the trigger. **Settings** has **Comfort mode**: while it's on, as it is at first, the left stick doesn't walk, because gliding makes many people queasy |
 | Grip on a computer's mouse | Move the arrow. The trigger clicks, and a double click opens a file |
 
 Unlocked doors stay shut until you open them, and you can shut them behind you. Guards open doors on their way and shut them again.
@@ -125,7 +127,7 @@ Keycards hang on your left sleeve. Hold one to a reader, or bring your sleeve to
 
 You need [Godot 4.3](https://godotengine.org/download/archive/4.3-stable/) with its Android export templates, JDK 17 and the Android SDK, set up as in [Godot's guide](https://docs.godotengine.org/en/4.3/tutorials/export/exporting_for_android.html).
 
-1. Run `tools/fetch-openxr-vendors.sh`.
+1. Run `tools/fetch-addons.sh`. It downloads the OpenXR plugin and the [Jolt](https://github.com/godot-jolt/godot-jolt) physics engine.
 2. Open the `quest` folder in Godot, and choose **Project → Install Android Build Template**.
 3. Build:
 
@@ -143,10 +145,11 @@ npm install
 npm test                                   # server, buildings, papers, phone pages
 npm run test:relay                         # the internet server, on this computer; no account needed
 GODOT=/path/to/godot tools/test-quest.sh   # the headset app, without a headset
-node tools/make-sounds.mjs                 # makes every sound; make-textures.mjs makes the grain of the floors
+node tools/make-sounds.mjs                 # makes the sounds that aren't recordings; make-textures.mjs makes the grain of the floors
+node tools/cut-sounds.mjs <folder>         # cuts the recorded ones out of the originals; needs ffmpeg
 SNEAK_SEED=7 npm start                     # the same building every time
 ```
 
 ## License
 
-[MIT](LICENSE). The models of the hands, the guards and the captives are other people's work, under [their own licenses](quest/models/LICENSES.md).
+[MIT](LICENSE). The models of the hands, the guards and the captives are other people's work, under [their own licenses](quest/models/LICENSES.md). The recorded sounds are [CC0](quest/sounds/LICENSES.md).

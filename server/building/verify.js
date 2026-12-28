@@ -12,6 +12,7 @@ const BODY = 0.24, EYE = 1.62, SITS = 1.22, HEAD = 1.15, CHEST = 0.75;
 const NARROW = (34 * Math.PI) / 180, WIDE = (70 * Math.PI) / 180, FAR = 10.2, CLOSE = 4.3; // a bit more than guard.gd sees
 export const PARTS = 6; // of a step, for walking the patrols
 const TURN = 3.4;
+const SETTLED = 0.6; // seconds
 export const bend = (a) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI)); // any angle, to within half a turn
 const USE = { panel: 14, keypad: 7, reader: 2, card: 2, sign: 4, alarm: 9 }; // seconds
 export const LIMITS = { length: 75, rooms: 6, back: 0.15, seen: (guards) => Math.min(guards, 2), legSeconds: 150 };
@@ -202,7 +203,9 @@ export class Patrol {
 
   // Someone at a post looks from side to side, and may nod off now and then.
   watch() { const { turn, sweep, every } = this.g.post; return ((turn + sweep * Math.sin((this.time / every) * 2 * Math.PI)) * Math.PI) / 180; }
-  asleep() { const { awake, asleep } = this.g.post ?? {}; return !!asleep && this.time % (awake + asleep) > awake; }
+  // Only a sleep that has begun a moment ago and doesn't end right now: the player moves during
+  // a step of the search, and nobody can time it to the instant.
+  asleep() { const { awake, asleep } = this.g.post ?? {}, t = this.time % (awake + asleep); return !!asleep && t > awake + SETTLED && t < awake + asleep - SETTLED; }
 
   update(dt) {
     if (this.g.post) { this.time += dt; this.facing = this.watch(); return; }

@@ -8,9 +8,12 @@ SEED="${SEED:-7}"
 FLOOR="${TMPDIR:-/tmp}/sneak-floor-$$"
 export FLOOR SEED
 trap 'rm -rf "$FLOOR"' EXIT
-"$GODOT" --headless --xr-mode off --path quest --import >/dev/null 2>&1 || true
+# The first import hangs if it finds an extension that isn't listed yet.
+mkdir -p quest/.godot
+(cd quest && find addons -name '*.gdextension' | sort | sed 's|^|res://|' > .godot/extension_list.cfg)
+perl -e 'alarm shift; exec @ARGV' 120 "$GODOT" --headless --xr-mode off --path quest --import >/dev/null 2>&1 || true
 # The game is played while the unit tests run.
-run() { perl -e 'alarm shift; exec @ARGV' 90 "$GODOT" --headless --xr-mode off --path quest --script "res://tests/$1.gd" > "$FLOOR/$1.out" 2>&1; }
+run() { perl -e 'alarm shift; exec @ARGV' 90 "$GODOT" --headless --xr-mode off --fixed-fps 72 --path quest --script "res://tests/$1.gd" > "$FLOOR/$1.out" 2>&1; }
 (node tools/sample-floor.mjs "$FLOOR" "$SEED" >/dev/null; run unit & run more; wait) & units=$!
 status=0
 node quest/tests/play.mjs "$GODOT" || status=1
