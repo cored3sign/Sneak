@@ -1,5 +1,9 @@
 # Sneak
 
+[![A blueprint with the guards' rounds, next to what the headset sees there: a corridor with a guard](docs/img/social.png)](https://cored3sign.github.io/Sneak/)
+
+**[Project page](https://cored3sign.github.io/Sneak/)** · **[Get started](https://cored3sign.github.io/Sneak/start.html)** · **[Download the headset app](https://github.com/cored3sign/Sneak/releases/latest/download/Sneak.apk)**
+
 One player in a Meta Quest is locked in an office full of armed guards. Everyone else in the room has the blueprints on their phones. Talk them out.
 
 **Status:** prototype, for Quest 2 and 3. Phones, tablets and computers all work for the blueprints; they only need a browser.
@@ -14,19 +18,19 @@ You run your own copy. There are three parts to set up, once:
 
 Your Quest needs [developer mode](https://developers.meta.com/horizon/documentation/native/android/mobile-device-setup/), and your computer needs `adb`, which comes with the [Android platform tools](https://developer.android.com/tools/releases/platform-tools).
 
-[Build the app](#build-the-headset-app), connect the headset with USB, and install it:
+Download [Sneak.apk](https://github.com/cored3sign/Sneak/releases/latest/download/Sneak.apk), or [build it yourself](#build-the-headset-app). Connect the headset with USB, allow the connection in the headset, and install it:
 
 ```sh
-adb install -r build/Sneak.apk
+adb install -r Sneak.apk
 ```
 
-It appears in the headset under **Library → Unknown Sources**.
+It appears in the headset under **Library → Unknown Sources**. Your own build and the download have different signatures, so going from one to the other takes `adb uninstall app.sneak.quest` first.
 
 ## 2a. A server on the internet
 
 With this, nobody needs a computer or the same Wi-Fi while playing. A phone's hotspot is enough. It runs on your own [Cloudflare](https://dash.cloudflare.com/sign-up) account, and the free plan will do.
 
-You need [Node](https://nodejs.org) 22.19 or later. In this folder:
+You need [Node](https://nodejs.org) 22.19 or later, and this code: clone the repository, or download **Source code (zip)** from the [latest release](https://github.com/cored3sign/Sneak/releases/latest) and unpack it. In its folder:
 
 ```sh
 npm install
@@ -34,13 +38,20 @@ npx wrangler login       # opens a browser to sign in to Cloudflare
 npm run deploy           # prints your server's address
 ```
 
-The first deploy makes 90 buildings, which takes several minutes, and uploads about 330 MB. If it's your first Cloudflare project, it also asks you to choose a `workers.dev` name.
+The first deploy makes 90 buildings, which takes several minutes, and uploads about 330 MB. If it's your first Cloudflare project, it also asks you to choose a `workers.dev` name. That becomes part of your server's address, and everyone you play with sees it.
 
 The address looks like `sneak.example.workers.dev`. Tell the headset once: open Sneak, choose **Set the server's address**, type it and choose **Save**.
 
 Anyone who knows the address can create games on your server. The free plan has a daily allowance; if it runs out, games stop until midnight UTC, and nothing is charged.
 
-To remove the server, run `npx wrangler delete`.
+To update the server, get the newest code and run `npm install` and `npm run deploy` again. The address stays the same. To remove it, run `npx wrangler delete`.
+
+If you use Cloudflare for other projects too, a sign-in for this folder alone keeps them apart. Cloudflare still calls it experimental:
+
+```sh
+npx wrangler auth create sneak         # opens a browser to sign in
+npx wrangler auth activate sneak .     # uses that sign-in in this folder only
+```
 
 ## 2b. A server on your computer
 
@@ -136,7 +147,7 @@ mkdir -p build
 cd quest && godot --headless --xr-mode off --export-debug "Quest" ../build/Sneak.apk
 ```
 
-To save people typing your server's address, put it in `quest/server.txt` before building. Git ignores that file, but the address can be read from the app, so leave it out of an app you publish.
+To save people typing your server's address, put it in `quest/server.txt` before building. Git ignores that file, but the address can be read from the app, so leave it out of an app you publish, and build that one from a fresh copy of the repository.
 
 ## Work on it
 

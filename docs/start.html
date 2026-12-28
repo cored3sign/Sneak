@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get started with Sneak</title>
+<meta name="description" content="How to install Sneak on a Meta Quest and play at home, or anywhere with your own free server on Cloudflare.">
+<meta name="theme-color" content="#123f7c">
+<link rel="icon" href="img/icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="wrap bar">
+  <a class="name" href="./">Sneak</a>
+  <a href="https://github.com/cored3sign/Sneak">Code on GitHub</a>
+</header>
+
+<main class="wrap">
+  <div class="guide">
+    <div class="lead">
+      <h1>Get started</h1>
+      <p>You set up two things, once: the app on the headset, and a server that runs the game. The phones need nothing but a browser.</p>
+      <ul>
+        <li><a href="#app">Install the headset app</a></li>
+        <li>Run a server <a href="#home">on your computer</a>, to play at home, or <a href="#cloudflare">on Cloudflare</a>, to play anywhere. You can have both, and the headset looks for both by itself.</li>
+        <li><a href="#play">Play</a></li>
+      </ul>
+    </div>
+
+    <section id="app">
+      <h2>Install the headset app</h2>
+      <p>Sneak isn’t in the store, so you install it from a computer. It’s for Quest 2 and 3.</p>
+      <ol>
+        <li>Turn on <a href="https://developers.meta.com/horizon/documentation/native/android/mobile-device-setup/">developer mode</a> for your headset. Meta asks you to register as a developer, which is free.</li>
+        <li>Download <a href="https://github.com/cored3sign/Sneak/releases/latest/download/Sneak.apk">Sneak.apk</a>.</li>
+        <li>Get <code>adb</code>, which comes with the <a href="https://developer.android.com/tools/releases/platform-tools">Android platform tools</a>. Prefer an app with windows and buttons? <a href="https://developers.meta.com/horizon/documentation/unity/ts-mqdh/">Meta’s Developer Hub</a> can install the file too.</li>
+        <li>Connect the headset with USB, put it on, and allow the connection when it asks. Then run this in the folder with the download:
+          <pre><code>adb install -r Sneak.apk</code></pre></li>
+      </ol>
+      <p>Sneak is now in the headset’s library, under <strong>Unknown Sources</strong>. To update it later, do the last step again with a newer download.</p>
+      <p class="soft">If you built Sneak yourself before, your own copy has another signature. Remove it first with <code>adb uninstall app.sneak.quest</code>.</p>
+    </section>
+
+    <section id="home">
+      <h2>A server on your computer</h2>
+      <p>For playing at home. The computer, the headset and the phones have to be on the same Wi-Fi, and the computer stays on while you play.</p>
+      <ol>
+        <li>Install <a href="https://nodejs.org">Node</a> 22.19 or later.</li>
+        <li>Open the <a href="https://github.com/cored3sign/Sneak/releases/latest">latest release</a>, download <strong>Source code (zip)</strong> and unpack it.</li>
+        <li>Open a terminal in that folder and run:
+          <pre><code>npm install --omit=dev
+npm start</code></pre></li>
+      </ol>
+      <p>It prints an address, such as <code>http://192.168.1.20:8797/</code>. Open it on a phone and <a href="#play">play</a>. The headset finds the computer by itself.</p>
+    </section>
+
+    <section id="cloudflare">
+      <h2>Your own server on Cloudflare</h2>
+      <p>For playing anywhere. Nobody needs a computer or the same Wi-Fi, and a phone’s hotspot is enough. Cloudflare’s free plan will do, and you don’t need to give a payment method.</p>
+      <h3>1. Get an account</h3>
+      <p><a href="https://dash.cloudflare.com/sign-up">Sign up at Cloudflare</a> and confirm the email they send you. If you already have an account with other projects on it, consider a separate one, because they’d share the daily allowance.</p>
+      <h3>2. Get the code</h3>
+      <p>Install <a href="https://nodejs.org">Node</a> 22.19 or later. Open the <a href="https://github.com/cored3sign/Sneak/releases/latest">latest release</a>, download <strong>Source code (zip)</strong> and unpack it.</p>
+      <h3>3. Put the server online</h3>
+      <p>Open a terminal in that folder and run these one by one:</p>
+      <pre><code>npm install
+npx wrangler login
+npm run deploy</code></pre>
+      <ul>
+        <li>The second one opens your browser to sign in to Cloudflare.</li>
+        <li>The third makes 90 buildings first, which takes several minutes, and uploads about 330 MB.</li>
+        <li>If this is your first project there, you’re asked to choose a <code>workers.dev</code> name. It becomes part of your server’s address, and everyone you play with sees it, so leave your own name out if you’d rather keep that private.</li>
+      </ul>
+      <p>At the end it prints your address, which looks like <code>sneak.example.workers.dev</code>. Open it on your phone. You should see a blueprint and <strong>Create a game</strong>. A new name can take a few minutes to work.</p>
+      <h3>4. Tell the headset</h3>
+      <p>Open Sneak, choose <strong>Set the server’s address</strong>, type the address and choose <strong>Save</strong>. The headset remembers it.</p>
+      <figure><img src="img/server.webp" width="1200" height="900" loading="lazy" alt="The headset’s page for the server’s address, with a keyboard and a Save button."></figure>
+      <h3>Good to know</h3>
+      <ul>
+        <li>Anyone who knows the address can create games on your server, so share it with friends only.</li>
+        <li>The free plan has a daily allowance. If it runs out, games stop until midnight UTC, and nothing is charged.</li>
+        <li><strong>To update:</strong> download the newest code and do step 3 again. The address stays the same.</li>
+        <li><strong>To remove it:</strong> run <code>npx wrangler delete</code> in the same folder.</li>
+      </ul>
+    </section>
+
+    <section id="play">
+      <h2>Play</h2>
+      <ol>
+        <li>On a phone, open your server’s address and choose <strong>Create a game</strong>. Friends scan the QR code.</li>
+        <li>In the headset, open Sneak and choose the game. If both screens show the same number, tap <strong>Let them in</strong> on the phone.</li>
+        <li>Change the <strong>Game options</strong> if you like, tap <strong>Start the game</strong>, and hold the phones sideways.</li>
+      </ol>
+      <figure><img src="img/lobby.webp" width="1200" height="900" loading="lazy" alt="The headset’s first page, with one game nearby."></figure>
+      <p>For a first try, take one floor with one calm guard. <a href="https://github.com/cored3sign/Sneak/tree/v0.9.0#controls">The controls</a> and <a href="https://github.com/cored3sign/Sneak/tree/v0.9.0#the-rules">the rules</a> are on GitHub.</p>
+      <h3>With a phone’s hotspot</h3>
+      <p>Turn on the hotspot and connect the headset to it. On an iPhone, leave Wi-Fi on while you share, because the headset connects over it. If the game isn’t listed in the headset, choose <strong>Type a code instead</strong>.</p>
+    </section>
+
+    <section id="trouble">
+      <h2>If something goes wrong</h2>
+      <h3>The headset can’t find a server</h3>
+      <p>At home, check that everything is on the same Wi-Fi. Some routers keep devices apart. In that case connect the headset with USB and run <code>adb reverse tcp:8797 tcp:8797</code>. On the internet, check the address for typing mistakes, and that the headset is online.</p>
+      <h3>The game isn’t in the headset’s list</h3>
+      <p>Choose <strong>Type a code instead</strong> and type the code on the host’s phone.</p>
+      <h3>The phone only asks to be turned</h3>
+      <p>Hold it sideways. If nothing happens, switch off its rotation lock.</p>
+      <h3><code>npm run deploy</code> uses the wrong Cloudflare account</h3>
+      <p>Run <code>npx wrangler logout</code>, then <code>npx wrangler login</code>, and pick the right account in the browser.</p>
+      <p>Still stuck? <a href="https://github.com/cored3sign/Sneak/issues">Ask on GitHub</a>.</p>
+    </section>
+  </div>
+</main>
+
+<footer class="wrap"><p>Made by Cored3sign. The pictures were taken from the app running on a computer. Meta Quest is a trademark of Meta Platforms, Inc., and Cloudflare of Cloudflare, Inc. Neither is affiliated with this project.</p></footer>
+</body>
+</html>

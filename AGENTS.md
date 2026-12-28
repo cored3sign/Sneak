@@ -27,6 +27,7 @@ Godot 4.3 (Compatibility renderer, OpenXR + Vendors plugin 3.1.2, Godot Jolt 0.1
 - `web/options.js` has the host's options, their usual values and `cleanOptions`; the page and both servers use it. `setup.js` is the form. They come with `start`, go to everyone as `rules` in `game`, and `main.gd` applies the ones about guards, chances and time. `score.js` counts the points, for both servers.
 - `servers.gd` keeps the internet server's address, typed in the headset (`user://server.cfg`) or built in (`quest/server.txt`).
 - `web/`: `home`, `play`, `drawings.js` (papers as SVG, pure), `zoom.js`, `notes.js` (the notepad, kept in the browser), `turn.js` (landscape). `play` is laid out for a phone on its side; upright, `style.css` hides all but `#turn`. If a building's floors are taller than wide, all its plans are drawn on their side (`isTall`), with upright names.
+- `docs/`: the project page on GitHub Pages, plain HTML. `start.html` and the README's setup say the same. `tools/make-page.mjs` draws its blueprints and says how to take its pictures (`shots_page.gd`); both use one building, dealt the same way each time, so the papers on the page fit the pictures.
 - `quest/tests/`: `unit.gd`; `play.gd` with `play.mjs` plays a whole game in any building (`SEED=n tools/test-quest.sh`); `more.gd` checks things, physics, lights, breaks, captives and computers on one floor (`DICE=n` for other places; set `falls` when something has to fall or be held); `speed.gd` times the parts of a frame, and with `STEPS=1` and `--fixed-fps 72` the physics; `shots.gd` and `shots_more.gd` take pictures and `calls.gd` counts draw calls (they open a window). Tests without a window don't draw, so look at pictures after changing anything that shows. Never use headless Chrome.
 
 ## Rules of the game's design
@@ -46,6 +47,8 @@ Godot 4.3 (Compatibility renderer, OpenXR + Vendors plugin 3.1.2, Godot Jolt 0.1
 
 ## Commands
 See README. Signing: set `GODOT_ANDROID_KEYSTORE_DEBUG_PATH=~/.android/debug.keystore`, `..._USER=androiddebugkey`, `..._PASSWORD=android`, because Godot's own setting points at another project's key. A debug build reads `SNEAK_HOME` and `SNEAK_RELAY` for the servers' addresses, and then never looks for real ones. Deploy the internet server with `npm run deploy`; `quest/server.txt` may hold its address for your own builds and is ignored by git. This repository is for everyone: never put a real server address, account name or ID, email or local path in files, commit messages or logs. Use `sneak.example.workers.dev`.
+
+Releases: the page and README link to `releases/latest/download/Sneak.apk`, so every GitHub release needs an asset with that name, and can't be a pre-release. Build it in a fresh copy of the repository (`git archive`), never in a folder that has or had `quest/server.txt`, and search the unpacked APK for private details before publishing. `export_presets.cfg` packs the license files, which has to stay so.
 
 ## Performance
 170 to 280 draw calls and 95,000 triangles in the worst view, depending on where the guards are (`calls.gd`; more for a moment while EyeSpy takes a picture). This renderer ignores `transparency` on a mesh: use `RayButton.unseen()` or alpha in the material. Keep materials unshaded, no shadows, target 90 fps on Quest 2. Not yet measured on a headset.
