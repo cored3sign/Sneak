@@ -1,5 +1,5 @@
 // The blueprint at the top: guards walk their rounds, and a spot shows what the headset sees there.
-const plan = document.getElementById("floor3"), NS = "http://www.w3.org/2000/svg";
+const plan = document.getElementById("floor3"), live = plan.querySelector(".live"), NS = "http://www.w3.org/2000/svg";
 const add = (parent, name, attributes) => {
   const node = document.createElementNS(NS, name);
   for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
@@ -10,7 +10,7 @@ const add = (parent, name, attributes) => {
 const buttons = [...document.querySelectorAll("#spots button")], view = document.getElementById("view"), caption = document.getElementById("caption");
 const spots = buttons.map((button) => {
   const [x, z, turn] = button.dataset.at.split(" ");
-  const spot = add(plan, "g", { class: "spot", transform: `translate(${x} ${z})` });
+  const spot = add(live.parentNode, "g", { class: "spot", transform: `translate(${x} ${z})` });
   add(spot, "path", { d: "M0 0L-1.3-2.4H1.3Z", transform: `rotate(${turn})` });
   add(spot, "circle", { r: 0.42 });
   add(spot, "circle", { r: 1.2, class: "hit" });
@@ -32,7 +32,7 @@ const SPEED = 1.1; // metres a second
 const guards = JSON.parse(document.getElementById("routes").textContent).map(({ name, path, loop, post }) => {
   const legs = path.map((from, i) => [from, path[(i + 1) % path.length]]).slice(0, loop || post ? undefined : -1);
   if (!loop && !post) legs.push(...legs.map(([a, b]) => [b, a]).reverse());
-  const node = add(plan.querySelector(".live"), "g", {});
+  const node = add(live, "g", {});
   const cone = add(node, "path", { d: "M-.62-1.5L0-.3L.62-1.5Z" });
   add(node, "circle", { r: 0.46 });
   add(node, "text", { y: 0.27 }).textContent = name;
